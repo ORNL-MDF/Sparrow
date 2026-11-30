@@ -20,18 +20,28 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> exp(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(exp);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // One-pass ODE recurrence (see recur_exp in taylor.hpp).
+    return detail::recur_exp(value);
+#else
     // Use the same scalar Taylor-composition path as the other analytic
     // functions in this header.
     return detail::apply_scalar(detail::exp_coeffs<N>(value.real()), value);
+#endif
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> log(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(log);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // One-pass ODE recurrence; falls back to the power chain off its domain.
+    return detail::recur_log(value);
+#else
     // apply_scalar evaluates the Taylor expansion of log around value.real()
     // and substitutes the nilpotent part of value into that expansion.
     return detail::apply_scalar(detail::log_coeffs<N>(value.real()), value);
+#endif
 }
 
 template <int M, int N, class Coeff>
@@ -54,10 +64,16 @@ template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar
 OTI_FUNCTION otinum<M, N, Coeff> pow(otinum<M, N, Coeff> const& value, Scalar exponent) noexcept
 {
     OTI_PROFILE_COUNT(pow);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // One-pass ODE recurrence; falls back to the power chain off its domain
+    // (including a zero base, where integer powers have finite derivatives).
+    return detail::recur_pow(value, static_cast<Coeff>(exponent));
+#else
     // The exponent is scalar, so use the direct Taylor coefficients of x^p
     // instead of composing exp(p * log(x)).
     return detail::apply_scalar(detail::pow_coeffs<N>(value.real(), static_cast<Coeff>(exponent)),
                                 value);
+#endif
 }
 
 template <int M, int N, class Coeff>
@@ -82,24 +98,43 @@ OTI_FUNCTION otinum<M, N, Coeff> cbrt(otinum<M, N, Coeff> const& value) noexcept
 {
     // cbrt(x) is the real cube root, defined for x < 0 unlike pow(x, 1/3). Its
     // dedicated coefficient generator uses std::cbrt on the real branch.
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    return detail::recur_cbrt(value);
+#else
     return detail::apply_scalar(detail::cbrt_coeffs<N>(value.real()), value);
+#endif
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> sin(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(sin);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // The sin/cos recurrence produces both; return sin.
+    otinum<M, N, Coeff> s;
+    otinum<M, N, Coeff> c;
+    detail::recur_sincos(value, s, c);
+    return s;
+#else
     // sin/cos use precomputed Taylor coefficients with the same generic
     // scalar-function machinery as log and scalar pow.
     return detail::apply_scalar(detail::sin_coeffs<N>(value.real()), value);
+#endif
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> cos(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(cos);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    otinum<M, N, Coeff> s;
+    otinum<M, N, Coeff> c;
+    detail::recur_sincos(value, s, c);
+    return c;
+#else
     // See sin(): only the scalar Taylor coefficients differ.
     return detail::apply_scalar(detail::cos_coeffs<N>(value.real()), value);
+#endif
 }
 
 template <int M, int N, class Coeff>

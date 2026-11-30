@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "otinum/detail/multi_index.hpp"
+#include "otinum/detail/table_algorithms.hpp"
 #include "otinum/profile.hpp"
 
 #ifndef OTI_BENCHMARK_ARITHMETIC_PATH
@@ -941,7 +942,16 @@ OTI_FUNCTION otinum<M, N, Coeff> operator/(otinum<M, N, Coeff> const& lhs,
 {
     OTI_PROFILE_COUNT(div);
     OTI_PROFILE_COUNT(div_oti);
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // Solve rhs * q = lhs in one pass (detail/table_algorithms.hpp): about the
+    // cost of one product instead of inv() plus a product, and the real part is
+    // exactly lhs.real() / rhs.real(), bit-identical to the double quotient.
+    return detail::table_divide(lhs, rhs);
+#else
+    // The benchmark-only naive/lookup paths keep the original inv-then-multiply
+    // form, so bench_arithmetic still isolates the table/unrolling axis alone.
     return lhs * inv(rhs);
+#endif
 }
 
 template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>

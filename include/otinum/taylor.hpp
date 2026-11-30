@@ -154,6 +154,15 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> apply_scalar(array<Coeff, N + 1> const& t,
                                               otinum<M, N, Coeff> const& value) noexcept
 {
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // Default path: the shared table-driven composition
+    // (detail/table_algorithms.hpp), with the same singular-point contract as
+    // below. It builds h^k only from terms whose factors can be nonzero (h^(k-1)
+    // vanishes below order k-1 and h has no real part), so the known-zero
+    // products the power chain below still multiplies are dropped at compile
+    // time. The benchmark-only naive/lookup paths keep the original chain.
+    return table_apply_scalar(t, value);
+#else
     // The truncated Taylor OTI number is valid only where the function is analytic. If
     // any scalar coefficient is non-finite, the expansion point is singular: an
     // undefined value (log(-1)), a pole (log(0)), or a vertical tangent (sqrt(0),
@@ -191,6 +200,7 @@ OTI_FUNCTION otinum<M, N, Coeff> apply_scalar(array<Coeff, N + 1> const& t,
         }
     }
     return out;
+#endif
 }
 
 // Coefficients are f^(k)(x) / k!, ready for apply_scalar().
@@ -521,6 +531,141 @@ OTI_FUNCTION array<Coeff, N + 1> erfc_coeffs(Coeff x) noexcept
         out[static_cast<std::size_t>(k)] = -out[static_cast<std::size_t>(k)];
     }
     return out;
+}
+
+// ---- recurrence front-ends ----------------------------------------------------
+//
+// Generic over any OTI-like type with a table_type (otinum and diagnum). On the
+// regular domain each runs the one-pass ODE recurrence from
+// detail/table_algorithms.hpp. Off it, the result the power chain would give is
+// written directly: there the chain's scalar coefficients are non-finite, so
+// apply_scalar's contract yields "scalar value, NaN derivatives". Not
+// instantiating the chain as a fallback matters for compile time: a function
+// that carried both the recurrence and a chain compiled about 2x slower than
+// master. Real parts use the same scalar calls as the coefficient generators,
+// so they are bit-identical to the chain's.
+
+template <class T>
+OTI_FUNCTION T singular_result(typename T::coeff_type real) noexcept
+{
+    coeff_array<T> out; // every slot is written below
+    out[0] = real;
+    for (int i = 1; i < T::ncoeffs; ++i) {
+        out[static_cast<std::size_t>(i)] = static_cast<typename T::coeff_type>(NAN);
+    }
+    return T::from_coeffs(out);
+}
+
+// exp_coeffs is non-finite exactly when exp(u0) is (overflow or NaN).
+template <class T>
+OTI_FUNCTION T recur_exp(T const& value) noexcept
+{
+    auto const y0 = oti_exp(value[0]);
+    if (!oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_exp_recurrence(value, y0);
+}
+
+// log_coeffs is non-finite exactly when u0 is not in (0, inf): NaN for u0 < 0,
+// a pole at 0, an infinite value at +inf.
+template <class T>
+OTI_FUNCTION T recur_log(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_log(u0);
+    if (!(u0 > Coeff(0)) || !oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_log_recurrence(value, y0);
+}
+
+// Scalar exponent.
+//  - Non-negative integer p: repeated squaring, exact algebra. Derivatives
+//    above order p stay exactly polynomial (the recurrence would leave
+//    cancellation residue growing like 1/u0 per order: measured 2.4e-11
+//    relative for pow(x, 3) at order 8, u0 = 1e-3), and pow(x, 2) is one product.
+//  - Zero or non-finite base: decided from the chain's scalar coefficients,
+//    which there are each either non-finite or exactly zero.
+//  - Non-finite value (negative base with non-integer p, overflow): singular.
+template <class T>
+OTI_FUNCTION T recur_pow(T const& value, typename T::coeff_type p) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    if (p >= Coeff(0) && p <= Coeff(1 << 30) &&
+        p == static_cast<Coeff>(static_cast<long>(p))) {
+        Coeff const y0 = oti_pow(u0, p);
+        if (p == Coeff(0)) {
+            return T(y0); // pow(u, 0) == 1 exactly, derivatives 0, even for inf/NaN
+        }
+        if (!oti_isfinite(u0) || !oti_isfinite(y0)) {
+            return singular_result<T>(y0);
+        }
+        long e = static_cast<long>(p);
+        T result(Coeff(1));
+        T base = value;
+        while (e > 0) {
+            if (e & 1L) {
+                result = result * base;
+            }
+            e >>= 1;
+            if (e > 0) {
+                base = base * base;
+            }
+        }
+        result[0] = y0; // the real part matches the double computation pow(u0, p) bit for bit
+        return result;
+    }
+    if (u0 == Coeff(0) || !oti_isfinite(u0)) {
+        // Edge points (zero or non-finite base): decide from the chain's own
+        // scalar coefficients (scalar work only, no chain). There the nonzero
+        // part h only multiplies coefficients that are either non-finite
+        // (singular result) or exactly zero (all derivatives vanish).
+        auto const t = pow_coeffs<T::order>(u0, p);
+        for (int k = 0; k <= T::order; ++k) {
+            if (!oti_isfinite(t[static_cast<std::size_t>(k)])) {
+                return singular_result<T>(t[0]);
+            }
+        }
+        return T(t[0]);
+    }
+    Coeff const y0 = oti_pow(u0, p);
+    if (!oti_isfinite(y0)) {
+        return singular_result<T>(y0); // negative base with non-integer p, or overflow
+    }
+    return table_pow_recurrence(value, p, y0);
+}
+
+// Real cube root: y^3 = u gives u E(y) = (1/3) y E(u), valid for u0 < 0 too.
+// cbrt_coeffs is non-finite at u0 == 0 (vertical tangent) and for non-finite u0.
+template <class T>
+OTI_FUNCTION T recur_cbrt(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_cbrt(u0);
+    if (u0 == Coeff(0) || !oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_pow_recurrence(value, Coeff(1) / Coeff(3), y0);
+}
+
+// sin_coeffs/cos_coeffs are non-finite exactly when u0 is.
+template <class T>
+OTI_FUNCTION void recur_sincos(T const& value, T& sin_out, T& cos_out) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const s0 = oti_sin(u0);
+    Coeff const c0 = oti_cos(u0);
+    if (!oti_isfinite(u0)) {
+        sin_out = singular_result<T>(s0);
+        cos_out = singular_result<T>(c0);
+        return;
+    }
+    table_sincos_recurrence(value, s0, c0, sin_out, cos_out);
 }
 
 } // namespace oti::detail
