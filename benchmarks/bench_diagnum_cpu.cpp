@@ -20,7 +20,11 @@
 #include <cstdio>
 #include <vector>
 
+// -DBENCH_NO_DIAG builds only the otinum variants, e.g. against older headers
+// that predate diagnum (before/after comparisons of otinum itself).
+#ifndef BENCH_NO_DIAG
 #include "otinum/diagnum.hpp"
+#endif
 #include "otinum/otinum.hpp"
 
 #ifndef BENCH_M
@@ -39,7 +43,9 @@ constexpr int repetitions = 11;   // timed samples per configuration
 constexpr double target_ns = 2e7; // aim for ~20 ms per sample
 
 using Full = oti::otinum<M, N>;
+#ifndef BENCH_NO_DIAG
 using Diag = oti::diagnum<M, N>;
+#endif
 using Uni = oti::otinum<1, N>;
 
 template <class T>
@@ -135,7 +141,11 @@ void bench_kernel(char const* name, K const& kernel)
 {
     constexpr int tn = (N + 1) * (N + 2) / 2;
     bench_variant<Full>(name, "full", 1, Full::ncoeffs, Full::table_type::nproducts, kernel);
+#ifndef BENCH_NO_DIAG
     bench_variant<Diag>(name, "diag", 1, Diag::ncoeffs, 1 + M * (tn - 1), kernel);
+#else
+    (void)tn;
+#endif
     bench_variant<Uni>(name, "uni_x_M", M, M * Uni::ncoeffs, M * Uni::table_type::nproducts,
                        kernel);
 }
