@@ -587,8 +587,14 @@ OTI_CONSTEXPR_FUNCTION void otinum_mul_into(otinum<M, N, Coeff>& out,
         out[term.out] += lhs[term.lhs] * rhs[term.rhs];
     }
 #else
-    ((out[tb::product_terms[P].out] +=
-          lhs[tb::product_terms[P].lhs] * rhs[tb::product_terms[P].rhs]),
+    // Term indices as compile-time constants (term_flat, see
+    // detail/table_algorithms.hpp) and raw coefficient pointers: no
+    // overloaded operator[] per term, which made overload resolution a leading
+    // compile cost. Same literal offsets, device-clean.
+    Coeff* po = &out[0];
+    Coeff const* pl = lhs.data().data();
+    Coeff const* pr = rhs.data().data();
+    ((po[term_flat<tb, int(P)>::out] += pl[term_flat<tb, int(P)>::lhs] * pr[term_flat<tb, int(P)>::rhs]),
      ...);
 #endif
 }
@@ -823,14 +829,17 @@ OTI_CONSTEXPR_FUNCTION Coeff inv_known_sum(otinum<M, N, Coeff> const& value,
                                            otinum<M, N, Coeff> const& out,
                                            std::index_sequence<Q...>) noexcept
 {
+    // Compile-time term constants, raw coefficient pointers (see otinum_mul_into).
     using tb = tables<M, N>;
     constexpr int begin = tb::product_offset[K];
+    Coeff const* pv = value.data().data();
+    Coeff const* po = out.data().data();
     Coeff acc = Coeff(0);
-    ((acc += (tb::product_terms_by_output[begin + Q].lhs == 0 &&
-              tb::product_terms_by_output[begin + Q].rhs == static_cast<int>(K))
+    ((acc += (term_by_output<tb, begin + int(Q)>::lhs == 0 &&
+              term_by_output<tb, begin + int(Q)>::rhs == static_cast<int>(K))
                  ? Coeff(0)
-                 : value[tb::product_terms_by_output[begin + Q].lhs] *
-                       out[tb::product_terms_by_output[begin + Q].rhs]),
+                 : pv[term_by_output<tb, begin + int(Q)>::lhs] *
+                       po[term_by_output<tb, begin + int(Q)>::rhs]),
      ...);
     return acc;
 }

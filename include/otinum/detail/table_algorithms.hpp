@@ -34,30 +34,26 @@ namespace oti::detail {
 template <class T>
 using coeff_array = array<typename T::coeff_type, T::ncoeffs>;
 
-// The by-output tables flattened once into built-in arrays. The folds below
-// read several table entries per product term; through std::array::operator[]
-// every read is an overloaded call that GCC must resolve and constant-evaluate,
-// which made compile-time evaluation dominate (measured 6.3 s of constant
-// evaluation and 4.4 s of overload resolution against 0.7 s for master on a
-// <4,4> translation unit). Built-in subscripts need neither and fold to the
-// same literal offsets.
-template <class Table, class Products, class Coeffs, class Offsets>
-struct raw_tables_impl;
-
-template <class Table, std::size_t... P, std::size_t... C, std::size_t... O>
-struct raw_tables_impl<Table, std::index_sequence<P...>, std::index_sequence<C...>,
-                       std::index_sequence<O...>> {
-    static constexpr int lhs[sizeof...(P)] = {Table::product_terms_by_output[P].lhs...};
-    static constexpr int rhs[sizeof...(P)] = {Table::product_terms_by_output[P].rhs...};
-    static constexpr int order[sizeof...(C)] = {Table::order_of[C]...};
-    static constexpr int offset[sizeof...(O)] = {Table::product_offset[O]...};
+// One product term as compile-time integer constants. The unrolled folds read
+// each term's indices from here instead of through std::array::operator[]:
+// every operator[] in a fold element is an overloaded call GCC must resolve
+// per term (the leading compile cost of the folds), while a static constexpr
+// int is a plain constant. Unlike a constexpr pointer into the table, this
+// never takes the address of a host-side static, so it stays valid in CUDA
+// device code (NVCC rejects such addresses as "undefined in device code").
+// Each (table, term) instantiation is shared by every fold that reads it.
+template <class Table, int P>
+struct term_by_output {
+    static constexpr int lhs = Table::product_terms_by_output[P].lhs;
+    static constexpr int rhs = Table::product_terms_by_output[P].rhs;
 };
 
-template <class Table>
-using raw_tables =
-    raw_tables_impl<Table, std::make_index_sequence<Table::nproducts>,
-                    std::make_index_sequence<Table::ncoeffs>,
-                    std::make_index_sequence<Table::ncoeffs + 1>>;
+template <class Table, int P>
+struct term_flat {
+    static constexpr int lhs = Table::product_terms[P].lhs;
+    static constexpr int rhs = Table::product_terms[P].rhs;
+    static constexpr int out = Table::product_terms[P].out;
+};
 
 // ---- division: solve b * q = a in one pass ---------------------------------
 
@@ -67,15 +63,16 @@ template <class T, int OUT, std::size_t... Q>
 OTI_CONSTEXPR_FUNCTION typename T::coeff_type
 table_divide_known(T const& b, coeff_array<T> const& q, std::index_sequence<Q...>) noexcept
 {
+    // Compile-time term constants, raw coefficient pointers (see table_sum_r1_impl).
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    constexpr int begin = rt::offset[OUT];
+    constexpr int begin = tb::product_offset[OUT];
+    typename T::coeff_type const* pb = b.data().data();
+    typename T::coeff_type const* pq = q.data();
     typename T::coeff_type acc(0);
-    ((rt::lhs[begin + Q] == 0 &&
-              rt::rhs[begin + Q] == OUT
+    ((term_by_output<tb, begin + int(Q)>::lhs == 0 && term_by_output<tb, begin + int(Q)>::rhs == OUT
           ? void()
-          : void(acc += b[rt::lhs[begin + Q]] *
-                        q[static_cast<std::size_t>(rt::rhs[begin + Q])])),
+          : void(acc += pb[term_by_output<tb, begin + int(Q)>::lhs] *
+                        pq[term_by_output<tb, begin + int(Q)>::rhs])),
      ...);
     return acc;
 }
@@ -90,12 +87,11 @@ OTI_CONSTEXPR_FUNCTION void table_divide_solve(coeff_array<T>& q, T const& a, T 
                                                std::index_sequence<K...>) noexcept
 {
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
     ((q[K + 1] =
           (a[int(K) + 1] -
            table_divide_known<T, int(K) + 1>(
                b, q,
-               std::make_index_sequence<rt::offset[K + 2] - rt::offset[K + 1]>{})) *
+               std::make_index_sequence<tb::product_offset[K + 2] - tb::product_offset[K + 1]>{})) *
           r),
      ...);
 }
@@ -135,14 +131,16 @@ template <class T, int OUT, std::size_t... Q>
 OTI_CONSTEXPR_FUNCTION typename T::coeff_type
 table_nilpotent_output(coeff_array<T> const& hk, T const& value, std::index_sequence<Q...>) noexcept
 {
+    // Compile-time term constants, raw coefficient pointers (see table_sum_r1_impl).
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    constexpr int begin = rt::offset[OUT];
+    constexpr int begin = tb::product_offset[OUT];
+    typename T::coeff_type const* ph = hk.data();
+    typename T::coeff_type const* pv = value.data().data();
     typename T::coeff_type acc(0);
-    ((rt::rhs[begin + Q] == 0
+    ((term_by_output<tb, begin + int(Q)>::rhs == 0
           ? void()
-          : void(acc += hk[static_cast<std::size_t>(rt::lhs[begin + Q])] *
-                        value[rt::rhs[begin + Q]])),
+          : void(acc += ph[term_by_output<tb, begin + int(Q)>::lhs] *
+                        pv[term_by_output<tb, begin + int(Q)>::rhs])),
      ...);
     return acc;
 }
@@ -152,11 +150,10 @@ OTI_FUNCTION void table_nilpotent_step(coeff_array<T>& next, coeff_array<T> cons
                                        T const& value, int k, std::index_sequence<OUT...>) noexcept
 {
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    ((next[OUT] = rt::order[OUT] >= k
+    ((next[OUT] = tb::order_of[OUT] >= k
                       ? table_nilpotent_output<T, int(OUT)>(
                             hk, value,
-                            std::make_index_sequence<rt::offset[OUT + 1] - rt::offset[OUT]>{})
+                            std::make_index_sequence<tb::product_offset[OUT + 1] - tb::product_offset[OUT]>{})
                       : typename T::coeff_type(0)),
      ...);
 }
@@ -226,48 +223,58 @@ template <class T, std::size_t... I>
 OTI_FUNCTION void table_euler_into(coeff_array<T>& w, T const& u, std::index_sequence<I...>) noexcept
 {
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    ((w[I] = static_cast<typename T::coeff_type>(rt::order[I]) * u[int(I)]), ...);
+    ((w[I] = static_cast<typename T::coeff_type>(tb::order_of[I]) * u[int(I)]), ...);
 }
 
 template <class T, int OUT>
 OTI_FUNCTION constexpr typename T::coeff_type table_inv_order() noexcept
 {
     using Coeff = typename T::coeff_type;
-    return Coeff(1) / Coeff(raw_tables<typename T::table_type>::order[OUT]);
+    return Coeff(1) / Coeff(T::table_type::order_of[OUT]);
 }
 
-// -- exp
+// Every recurrence below is built from ONE sum,
+//   sum<OUT>(a, b) = sum over the terms (l, r) -> OUT with r >= 1 of a[l] * b[r],
+// so a translation unit that uses several functions instantiates it once per
+// output. (Separate helper variants per function made function-heavy TUs
+// compile 2-3x slower than master; the cost was front-end constant evaluation
+// and overload resolution, not optimization.) Sums of the form
+// "l >= 1 and r >= 1" reuse it by zeroing b[OUT] before the output is solved:
+// the only extra term, a[0] * b[OUT], then adds exactly zero.
 template <class T, int OUT, std::size_t... Q>
 OTI_CONSTEXPR_FUNCTION typename T::coeff_type
-table_exp_known(coeff_array<T> const& y, coeff_array<T> const& w, std::index_sequence<Q...>) noexcept
+table_sum_r1_impl(coeff_array<T> const& a, coeff_array<T> const& b, std::index_sequence<Q...>) noexcept
 {
+    // Term indices as compile-time constants (term_by_output), coefficients
+    // through raw pointers: no overloaded operator[] per term.
     using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    constexpr int begin = rt::offset[OUT];
+    constexpr int begin = tb::product_offset[OUT];
+    typename T::coeff_type const* pa = a.data();
+    typename T::coeff_type const* pb = b.data();
     typename T::coeff_type acc(0);
-    ((rt::rhs[begin + Q] == 0
+    ((term_by_output<tb, begin + int(Q)>::rhs == 0
           ? void()
-          : void(acc += y[static_cast<std::size_t>(rt::lhs[begin + Q])] *
-                        w[static_cast<std::size_t>(rt::rhs[begin + Q])])),
+          : void(acc += pa[term_by_output<tb, begin + int(Q)>::lhs] *
+                        pb[term_by_output<tb, begin + int(Q)>::rhs])),
      ...);
     return acc;
 }
 
-template <class T, std::size_t... K>
-OTI_CONSTEXPR_FUNCTION void table_exp_solve(coeff_array<T>& y, coeff_array<T> const& w,
-                                            std::index_sequence<K...>) noexcept
+template <class T, int OUT>
+OTI_FUNCTION constexpr typename T::coeff_type table_order() noexcept
 {
-    using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    ((y[K + 1] = table_exp_known<T, int(K) + 1>(
-                     y, w,
-                     std::make_index_sequence<rt::offset[K + 2] - rt::offset[K + 1]>{}) *
-                 table_inv_order<T, int(K) + 1>()),
-     ...);
+    return static_cast<typename T::coeff_type>(T::table_type::order_of[OUT]);
 }
 
-// y0 = exp(u0), finite. Returns the full exp.
+// -- exp: y[i] = sum(y, w) / d_i
+template <class T, std::size_t... K>
+OTI_FUNCTION void table_exp_solve(coeff_array<T>& y, coeff_array<T> const& w,
+                                  std::index_sequence<K...>) noexcept
+{
+    ((y[K + 1] = table_sum_r1_impl<T, int(K) + 1>(y, w, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{}) * table_inv_order<T, int(K) + 1>()), ...);
+}
+
+// y0 = exp(u0), finite.
 template <class T>
 OTI_FUNCTION T table_exp_recurrence(T const& value, typename T::coeff_type y0) noexcept
 {
@@ -281,46 +288,19 @@ OTI_FUNCTION T table_exp_recurrence(T const& value, typename T::coeff_type y0) n
     return T::from_coeffs(y);
 }
 
-// -- log
-template <class T, int OUT, std::size_t... Q>
-OTI_CONSTEXPR_FUNCTION typename T::coeff_type
-table_log_known(T const& u, coeff_array<T> const& z, std::index_sequence<Q...>) noexcept
-{
-    using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    constexpr int begin = rt::offset[OUT];
-    typename T::coeff_type acc(0);
-    ((rt::lhs[begin + Q] == 0 ||
-              rt::rhs[begin + Q] == 0
-          ? void()
-          : void(acc += u[rt::lhs[begin + Q]] *
-                        z[static_cast<std::size_t>(rt::rhs[begin + Q])])),
-     ...);
-    return acc;
-}
-
-template <class T, int OUT>
-OTI_FUNCTION void table_log_step(coeff_array<T>& y, coeff_array<T>& z, T const& u,
-                                 typename T::coeff_type r) noexcept
-{
-    using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    using Coeff = typename T::coeff_type;
-    Coeff const known = table_log_known<T, OUT>(
-        u, z, std::make_index_sequence<rt::offset[OUT + 1] - rt::offset[OUT]>{});
-    Coeff const yi = (u[OUT] - known * table_inv_order<T, OUT>()) * r;
-    y[OUT] = yi;
-    z[OUT] = static_cast<Coeff>(rt::order[OUT]) * yi;
-}
-
+// -- log: y[i] = (u[i] - sum(u, z) / d_i) / u0, z = E(y) filled alongside
 template <class T, std::size_t... K>
-OTI_FUNCTION void table_log_solve(coeff_array<T>& y, coeff_array<T>& z, T const& u,
+OTI_FUNCTION void table_log_solve(coeff_array<T>& y, coeff_array<T>& z, coeff_array<T> const& u,
                                   typename T::coeff_type r, std::index_sequence<K...>) noexcept
 {
-    (table_log_step<T, int(K) + 1>(y, z, u, r), ...);
+    using Coeff = typename T::coeff_type;
+    ((z[K + 1] = Coeff(0),
+      y[K + 1] = (u[K + 1] - table_sum_r1_impl<T, int(K) + 1>(u, z, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{}) * table_inv_order<T, int(K) + 1>()) * r,
+      z[K + 1] = table_order<T, int(K) + 1>() * y[K + 1]),
+     ...);
 }
 
-// y0 = log(u0), with u0 > 0 finite. Returns the full log.
+// y0 = log(u0), with u0 > 0 finite.
 template <class T>
 OTI_FUNCTION T table_log_recurrence(T const& value, typename T::coeff_type y0) noexcept
 {
@@ -330,39 +310,25 @@ OTI_FUNCTION T table_log_recurrence(T const& value, typename T::coeff_type y0) n
     if constexpr (T::ncoeffs > 1) {
         coeff_array<T> z; // z = E(y), filled alongside y
         z[0] = Coeff(0);
-        table_log_solve<T>(y, z, value, Coeff(1) / value[0],
+        table_log_solve<T>(y, z, value.data(), Coeff(1) / value[0],
                            std::make_index_sequence<T::ncoeffs - 1>{});
     }
     return T::from_coeffs(y);
 }
 
-// -- pow (scalar exponent; also cbrt with p = 1/3 on the real branch)
-// pow reuses the exp and log sums (same template instances, so a TU using
-// several functions instantiates them once): sum_{r>=1} y[l] w[r] is exp's,
-// sum_{l,r>=1} u[l] z[r] is log's.
-template <class T, int OUT>
-OTI_FUNCTION void table_pow_step(coeff_array<T>& y, coeff_array<T>& z, T const& u,
-                                 coeff_array<T> const& w, typename T::coeff_type p,
-                                 typename T::coeff_type r) noexcept
-{
-    using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    using Coeff = typename T::coeff_type;
-    using terms = std::make_index_sequence<rt::offset[OUT + 1] - rt::offset[OUT]>;
-    Coeff const a = table_exp_known<T, OUT>(y, w, terms{});
-    Coeff const b = table_log_known<T, OUT>(u, z, terms{});
-    Coeff const zi = (p * a - b) * r;
-    z[OUT] = zi;
-    y[OUT] = zi * table_inv_order<T, OUT>();
-}
-
+// -- pow (scalar exponent; also cbrt with p = 1/3 on the real branch):
+//    z[i] = (p sum(y, w) - sum(u, z)) / u0, y[i] = z[i] / d_i
 template <class T, std::size_t... K>
-OTI_FUNCTION void table_pow_solve(coeff_array<T>& y, coeff_array<T>& z, T const& u,
+OTI_FUNCTION void table_pow_solve(coeff_array<T>& y, coeff_array<T>& z, coeff_array<T> const& u,
                                   coeff_array<T> const& w, [[maybe_unused]] typename T::coeff_type p,
                                   [[maybe_unused]] typename T::coeff_type r,
                                   std::index_sequence<K...>) noexcept
 {
-    (table_pow_step<T, int(K) + 1>(y, z, u, w, p, r), ...);
+    using Coeff = typename T::coeff_type;
+    ((z[K + 1] = Coeff(0),
+      z[K + 1] = (p * table_sum_r1_impl<T, int(K) + 1>(y, w, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{}) - table_sum_r1_impl<T, int(K) + 1>(u, z, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{})) * r,
+      y[K + 1] = z[K + 1] * table_inv_order<T, int(K) + 1>()),
+     ...);
 }
 
 // y0 = u0^p on the intended real branch, with u0 != 0 and both finite.
@@ -379,33 +345,20 @@ OTI_FUNCTION T table_pow_recurrence(T const& value, typename T::coeff_type p,
         table_euler_into<T>(w, value, std::make_index_sequence<T::ncoeffs>{});
         coeff_array<T> z; // z = E(y), filled alongside y
         z[0] = Coeff(0);
-        table_pow_solve<T>(y, z, value, w, p, Coeff(1) / value[0],
+        table_pow_solve<T>(y, z, value.data(), w, p, Coeff(1) / value[0],
                            std::make_index_sequence<T::ncoeffs - 1>{});
     }
     return T::from_coeffs(y);
 }
 
-// -- sin and cos together
-// sin/cos reuse exp's sum: E(s) = c E(u) and E(c) = -s E(u).
-template <class T, int OUT>
-OTI_FUNCTION void table_sincos_step(coeff_array<T>& s, coeff_array<T>& c,
-                                    coeff_array<T> const& w) noexcept
-{
-    using tb = typename T::table_type;
-    using rt = raw_tables<tb>;
-    using Coeff = typename T::coeff_type;
-    using terms = std::make_index_sequence<rt::offset[OUT + 1] - rt::offset[OUT]>;
-    Coeff const a = table_exp_known<T, OUT>(c, w, terms{});
-    Coeff const b = table_exp_known<T, OUT>(s, w, terms{});
-    s[OUT] = a * table_inv_order<T, OUT>();
-    c[OUT] = -b * table_inv_order<T, OUT>();
-}
-
+// -- sin and cos together: s[i] = sum(c, w) / d_i, c[i] = -sum(s, w) / d_i
 template <class T, std::size_t... K>
 OTI_FUNCTION void table_sincos_solve(coeff_array<T>& s, coeff_array<T>& c, coeff_array<T> const& w,
                                      std::index_sequence<K...>) noexcept
 {
-    (table_sincos_step<T, int(K) + 1>(s, c, w), ...);
+    ((s[K + 1] = table_sum_r1_impl<T, int(K) + 1>(c, w, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{}) * table_inv_order<T, int(K) + 1>(),
+      c[K + 1] = -table_sum_r1_impl<T, int(K) + 1>(s, w, std::make_index_sequence<T::table_type::product_offset[K + 2] - T::table_type::product_offset[K + 1]>{}) * table_inv_order<T, int(K) + 1>()),
+     ...);
 }
 
 // s0 = sin(u0), c0 = cos(u0), both finite.
