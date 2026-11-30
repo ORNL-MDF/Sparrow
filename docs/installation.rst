@@ -23,13 +23,13 @@ Getting The Code
 ----------------
 
 The source code lives on GitHub at
-`Samm-Py/Sparrow <https://github.com/Samm-Py/Sparrow>`_. Clone it and
+`ORNL-MDF/Sparrow <https://github.com/ORNL-MDF/Sparrow>`_. Clone it and
 move into the checkout; every command in this documentation that says "from the
 repository root" means this directory:
 
 .. code-block:: console
 
-   git clone https://github.com/Samm-Py/Sparrow.git
+   git clone https://github.com/ORNL-MDF/Sparrow.git
    cd Sparrow
 
 There is nothing to build at this point. The scalar C++ library is the header

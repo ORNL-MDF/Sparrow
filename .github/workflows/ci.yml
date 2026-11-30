@@ -252,10 +252,11 @@ jobs:
             /tmp/otinum_coverage_tests \
             build-kokkos-openmp-coverage
 
-      # Pages deployment is opt-in through the DEPLOY_PAGES repository variable
-      # because GitHub Pages is unavailable while the repository is private.
-      # Set DEPLOY_PAGES=true after enabling Pages (Settings -> Pages, source
-      # "GitHub Actions").
+      # Pages deployment is opt-in through the DEPLOY_PAGES repository variable,
+      # so forks and copies without Pages skip it. Deploying needs both Pages
+      # enabled (Settings -> Pages, source "GitHub Actions") and
+      # DEPLOY_PAGES=true. The site is published at
+      # https://ornl-mdf.github.io/Sparrow/.
       - name: Upload Pages artifact
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/master' &&
