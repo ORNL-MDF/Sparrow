@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Clang
         if: matrix.name == 'Clang'
@@ -66,7 +66,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -109,7 +109,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Detect CUDA device
         id: cuda
@@ -170,10 +170,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -189,10 +189,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -252,15 +252,16 @@ jobs:
             /tmp/otinum_coverage_tests \
             build-kokkos-openmp-coverage
 
-      # Pages deployment is opt-in through the DEPLOY_PAGES repository variable
-      # because GitHub Pages is unavailable while the repository is private.
-      # Set DEPLOY_PAGES=true after enabling Pages (Settings -> Pages, source
-      # "GitHub Actions").
+      # Pages deployment is opt-in through the DEPLOY_PAGES repository variable,
+      # so forks and copies without Pages skip it. Deploying needs both Pages
+      # enabled (Settings -> Pages, source "GitHub Actions") and
+      # DEPLOY_PAGES=true. The site is published at
+      # https://ornl-mdf.github.io/Sparrow/.
       - name: Upload Pages artifact
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/master' &&
           vars.DEPLOY_PAGES == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: docs/_build/html
 
@@ -281,4 +282,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
