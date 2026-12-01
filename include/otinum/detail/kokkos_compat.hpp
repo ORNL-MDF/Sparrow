@@ -173,6 +173,66 @@ KOKKOS_FORCEINLINE_FUNCTION T oti_erfc(T x) noexcept
 {
     return static_cast<T>(Kokkos::erfc(x));
 }
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_sqrt(T x) noexcept
+{
+    return static_cast<T>(Kokkos::sqrt(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_tan(T x) noexcept
+{
+    return static_cast<T>(Kokkos::tan(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_sinh(T x) noexcept
+{
+    return static_cast<T>(Kokkos::sinh(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_cosh(T x) noexcept
+{
+    return static_cast<T>(Kokkos::cosh(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_tanh(T x) noexcept
+{
+    return static_cast<T>(Kokkos::tanh(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_exp2(T x) noexcept
+{
+    return static_cast<T>(Kokkos::exp2(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_log2(T x) noexcept
+{
+    return static_cast<T>(Kokkos::log2(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_log10(T x) noexcept
+{
+    return static_cast<T>(Kokkos::log10(x));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_hypot(T x, T y) noexcept
+{
+    return static_cast<T>(Kokkos::hypot(x, y));
+}
+
+template <class T>
+KOKKOS_FORCEINLINE_FUNCTION T oti_hypot(T x, T y, T z) noexcept
+{
+    return static_cast<T>(Kokkos::hypot(x, y, z));
+}
 #else
 template <class T, std::size_t N>
 using array = std::array<T, N>;
@@ -325,6 +385,66 @@ template <class T>
 inline T oti_erfc(T x) noexcept
 {
     return static_cast<T>(std::erfc(x));
+}
+
+template <class T>
+inline T oti_sqrt(T x) noexcept
+{
+    return static_cast<T>(std::sqrt(x));
+}
+
+template <class T>
+inline T oti_tan(T x) noexcept
+{
+    return static_cast<T>(std::tan(x));
+}
+
+template <class T>
+inline T oti_sinh(T x) noexcept
+{
+    return static_cast<T>(std::sinh(x));
+}
+
+template <class T>
+inline T oti_cosh(T x) noexcept
+{
+    return static_cast<T>(std::cosh(x));
+}
+
+template <class T>
+inline T oti_tanh(T x) noexcept
+{
+    return static_cast<T>(std::tanh(x));
+}
+
+template <class T>
+inline T oti_exp2(T x) noexcept
+{
+    return static_cast<T>(std::exp2(x));
+}
+
+template <class T>
+inline T oti_log2(T x) noexcept
+{
+    return static_cast<T>(std::log2(x));
+}
+
+template <class T>
+inline T oti_log10(T x) noexcept
+{
+    return static_cast<T>(std::log10(x));
+}
+
+template <class T>
+inline T oti_hypot(T x, T y) noexcept
+{
+    return static_cast<T>(std::hypot(x, y));
+}
+
+template <class T>
+inline T oti_hypot(T x, T y, T z) noexcept
+{
+    return static_cast<T>(std::hypot(x, y, z));
 }
 #endif
 

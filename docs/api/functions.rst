@@ -41,9 +41,10 @@ non-integer exponents:
 Two-Argument OTI Powers
 -----------------------
 
-When both base and exponent are OTI values, ``pow(lhs, rhs)`` is evaluated as
-``exp(rhs * log(lhs))``. This inherits the real-valued logarithm requirement on
-the base:
+When both base and exponent are OTI values, the derivatives of ``pow(lhs, rhs)``
+are those of ``exp(rhs * log(lhs))``, so they inherit the real-valued logarithm
+requirement on the base. The real coefficient is the scalar
+``std::pow(lhs.real(), rhs.real())``:
 
 .. code-block:: cpp
 
@@ -56,8 +57,7 @@ the base:
 Inverse Trigonometric Functions
 -------------------------------
 
-``atan``, ``asin``, and ``acos`` use the same Taylor-composition machinery as
-the other analytic functions:
+``atan``, ``asin``, and ``acos`` are lifted like the other analytic functions:
 
 .. code-block:: cpp
 
@@ -214,7 +214,7 @@ derivatives are Y.
      - ``nan``
    * - ``pow(x, y)``, both OTI
      - ``x.real() <= 0``
-     - ``nan``
+     - ``std::pow`` of the real parts (e.g. ``-8`` at ``(-2, 3)``)
      - ``nan``
    * - ``tan``
      - ``cos(real()) == 0`` (pole)
@@ -234,6 +234,14 @@ analytic and ``nan`` at every singularity -- a pole, a vertical tangent, or a
 kink. The value is independent and is whatever the scalar function gives:
 finite (``sqrt(0)`` is ``0``), ``-inf`` (``log(0)``), ``inf`` (``inv(0)``), or
 ``nan`` (``log(-1)``). A ``nan`` value always forces the whole result to ``nan``.
+
+The same rule covers non-finite inputs. For every function on this page, and
+for ``exp2``, ``log2``, ``expm1``, ``log1p`` and ``hypot``, a real coefficient
+of ``+inf``, ``-inf`` or ``nan`` gives the scalar value with ``nan``
+derivatives: ``tanh(+inf)`` is ``1`` and ``exp(-inf)`` is ``0``, both with
+``nan`` derivatives. The one exception is ``pow(x, 0)``, the constant ``1``. A
+large but finite input is unaffected: ``exp(-800)`` is ``0`` with derivatives
+that are exactly ``0``.
 
 .. note::
 

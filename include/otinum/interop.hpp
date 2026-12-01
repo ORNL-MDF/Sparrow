@@ -291,16 +291,24 @@ OTI_FUNCTION otinum<M, N, Coeff> copysign(otinum<M, N, Coeff> const& x, Scalar y
 }
 
 // ---------------------------------------------------------------------------
-// hypot. sqrt(x^2 + y^2 [+ z^2]); differentiable except at the origin. Unlike
-// std::hypot this naive form can overflow for extreme magnitudes, but the
-// derivatives remain correct. Scalar and 3-argument overloads included.
+// hypot. sqrt(x^2 + y^2 [+ z^2]); differentiable except at the origin, where
+// the derivatives are NaN. The real part is std::hypot's, and the derivatives
+// come from r E(r) = x E(x) + y E(y) [+ z E(z)] (see table_hypot_solve), which
+// never squares a real part: extreme magnitudes work as in std::hypot, where
+// sqrt(x*x + y*y) overflowed beyond about 1e154 and underflowed below 1e-154.
+// Scalar and 3-argument overloads included.
 // ---------------------------------------------------------------------------
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> hypot(otinum<M, N, Coeff> const& x,
                                       otinum<M, N, Coeff> const& y) noexcept
 {
-    return sqrt(x * x + y * y);
+    using T = otinum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), y.real());
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r); // the origin, or a non-finite input
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x) + y * detail::table_euler(y), r);
 }
 
 template <int M, int N, class Coeff>
@@ -308,21 +316,31 @@ OTI_FUNCTION otinum<M, N, Coeff> hypot(otinum<M, N, Coeff> const& x,
                                       otinum<M, N, Coeff> const& y,
                                       otinum<M, N, Coeff> const& z) noexcept
 {
-    return sqrt(x * x + y * y + z * z);
+    using T = otinum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), y.real(), z.real());
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r);
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x) + y * detail::table_euler(y) +
+                                              z * detail::table_euler(z),
+                                          r);
 }
 
 template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
 OTI_FUNCTION otinum<M, N, Coeff> hypot(otinum<M, N, Coeff> const& x, Scalar y) noexcept
 {
-    Coeff const yc = static_cast<Coeff>(y);
-    return sqrt(x * x + yc * yc);
+    using T = otinum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), static_cast<Coeff>(y));
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r);
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x), r); // E(constant) = 0
 }
 
 template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
 OTI_FUNCTION otinum<M, N, Coeff> hypot(Scalar x, otinum<M, N, Coeff> const& y) noexcept
 {
-    Coeff const xc = static_cast<Coeff>(x);
-    return sqrt(xc * xc + y * y);
+    return hypot(y, x); // hypot is symmetric, and so is std::hypot
 }
 
 // ---------------------------------------------------------------------------
@@ -381,20 +399,22 @@ OTI_FUNCTION otinum<M, N, Coeff> remainder(Scalar x, otinum<M, N, Coeff> const& 
 }
 
 // ---------------------------------------------------------------------------
-// Base-2 exp/log via the natural-log primitives (derivatives come for free).
+// Base-2 exp/log: real parts from std::exp2 / std::log2, derivatives from the
+// exp and log recurrences.
 // ---------------------------------------------------------------------------
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> exp2(otinum<M, N, Coeff> const& v) noexcept
 {
-    // 2^x = exp(x * ln 2).
-    return exp(v * static_cast<Coeff>(0.69314718055994530942));
+    // Real part from std::exp2; derivatives from the exp recurrence on v ln 2.
+    return detail::recur_exp2(v);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> log2(otinum<M, N, Coeff> const& v) noexcept
 {
-    return log(v) / static_cast<Coeff>(0.69314718055994530942);
+    // Real part from std::log2; derivatives are log's scaled by 1 / ln 2.
+    return detail::recur_log2(v);
 }
 
 // ---------------------------------------------------------------------------

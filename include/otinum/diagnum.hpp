@@ -486,7 +486,7 @@ OTI_FUNCTION diagnum<M, N, Coeff> log(diagnum<M, N, Coeff> const& value) noexcep
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> log10(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return log(value) / detail::oti_log(Coeff(10));
+    return detail::recur_log10(value);
 }
 
 template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
@@ -505,13 +505,13 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> pow(diagnum<M, N, Coeff> const& lhs,
                                       diagnum<M, N, Coeff> const& rhs) noexcept
 {
-    return exp(rhs * log(lhs));
+    return detail::recur_pow_oti(lhs, rhs);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> sqrt(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return pow(value, Coeff(0.5));
+    return detail::recur_sqrt(value);
 }
 
 template <int M, int N, class Coeff>
@@ -541,73 +541,79 @@ OTI_FUNCTION diagnum<M, N, Coeff> cos(diagnum<M, N, Coeff> const& value) noexcep
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> tan(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return sin(value) / cos(value);
+    return detail::recur_tan(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> sinh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return (exp(value) - exp(-value)) / Coeff(2);
+    diagnum<M, N, Coeff> s;
+    diagnum<M, N, Coeff> c;
+    detail::recur_sinhcosh(value, s, c);
+    return s;
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> cosh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return (exp(value) + exp(-value)) / Coeff(2);
+    diagnum<M, N, Coeff> s;
+    diagnum<M, N, Coeff> c;
+    detail::recur_sinhcosh(value, s, c);
+    return c;
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> tanh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return sinh(value) / cosh(value);
+    return detail::recur_tanh(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> atan(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::atan_coeffs<N>(value.real()), value);
+    return detail::recur_atan(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> asin(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::asin_coeffs<N>(value.real()), value);
+    return detail::recur_asin(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> acos(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::acos_coeffs<N>(value.real()), value);
+    return detail::recur_acos(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> asinh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::asinh_coeffs<N>(value.real()), value);
+    return detail::recur_asinh(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> acosh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::acosh_coeffs<N>(value.real()), value);
+    return detail::recur_acosh(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> atanh(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::atanh_coeffs<N>(value.real()), value);
+    return detail::recur_atanh(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> erf(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::erf_coeffs<N>(value.real()), value);
+    return detail::recur_erf(value);
 }
 
 template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> erfc(diagnum<M, N, Coeff> const& value) noexcept
 {
-    return detail::apply_scalar_diag(detail::erfc_coeffs<N>(value.real()), value);
+    return detail::recur_erfc(value);
 }
 
 // atan2: derivatives of atan(y / x), real part from the quadrant-correct
@@ -616,6 +622,9 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION diagnum<M, N, Coeff> atan2(diagnum<M, N, Coeff> const& y,
                                         diagnum<M, N, Coeff> const& x) noexcept
 {
+    if (!detail::oti_isfinite(y.real()) || !detail::oti_isfinite(x.real())) {
+        return detail::singular_result<diagnum<M, N, Coeff>>(detail::oti_atan2(y.real(), x.real()));
+    }
     diagnum<M, N, Coeff> out = atan(y / x);
     out[0] = detail::oti_atan2(y.real(), x.real());
     return out;
@@ -625,6 +634,9 @@ template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar
 OTI_FUNCTION diagnum<M, N, Coeff> atan2(diagnum<M, N, Coeff> const& y, Scalar x) noexcept
 {
     Coeff const xc = static_cast<Coeff>(x);
+    if (!detail::oti_isfinite(y.real()) || !detail::oti_isfinite(xc)) {
+        return detail::singular_result<diagnum<M, N, Coeff>>(detail::oti_atan2(y.real(), xc));
+    }
     diagnum<M, N, Coeff> out = atan(y / xc);
     out[0] = detail::oti_atan2(y.real(), xc);
     return out;
@@ -634,6 +646,9 @@ template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar
 OTI_FUNCTION diagnum<M, N, Coeff> atan2(Scalar y, diagnum<M, N, Coeff> const& x) noexcept
 {
     Coeff const yc = static_cast<Coeff>(y);
+    if (!detail::oti_isfinite(yc) || !detail::oti_isfinite(x.real())) {
+        return detail::singular_result<diagnum<M, N, Coeff>>(detail::oti_atan2(yc, x.real()));
+    }
     diagnum<M, N, Coeff> out = atan(diagnum<M, N, Coeff>(yc) / x);
     out[0] = detail::oti_atan2(yc, x.real());
     return out;

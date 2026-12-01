@@ -6,13 +6,15 @@
 // that the code compiles and runs under the Kokkos macros.
 //
 // Inputs are a regular point and two edge points (a negative x and a zero
-// divisor, and an overflowing exp), so the singular-point contract (scalar
-// value, NaN derivatives) is checked on the device too. Real parts are compared
+// divisor; a large x that overflows exp and cosh and leaves asin's domain), so
+// the singular-point contract (scalar value, NaN derivatives) is checked on
+// the device too. Real parts are compared
 // to the same relative tolerance as the rest: device libm is not bit-identical
 // to the host's.
 
 #include <cmath>
 #include <cstdio>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -49,6 +51,23 @@ OTI_DEVICE_FUNCTION(f_sinh, oti::sinh(y))
 OTI_DEVICE_FUNCTION(f_mul, x * y)
 OTI_DEVICE_FUNCTION(f_composite,
                     oti::exp(x * y) / (1.0 + x * x) + oti::sin(y) * oti::pow(x, 1.5))
+// Arguments shifted so the regular point (1.3, 0.7) is inside every domain.
+OTI_DEVICE_FUNCTION(f_cosh, oti::cosh(x))
+OTI_DEVICE_FUNCTION(f_tanh, oti::tanh(y))
+OTI_DEVICE_FUNCTION(f_asin, oti::asin(y - 0.2))
+OTI_DEVICE_FUNCTION(f_acos, oti::acos(y - 0.2))
+OTI_DEVICE_FUNCTION(f_atanh, oti::atanh(y - 0.2))
+OTI_DEVICE_FUNCTION(f_asinh, oti::asinh(x))
+OTI_DEVICE_FUNCTION(f_acosh, oti::acosh(x + 0.5))
+OTI_DEVICE_FUNCTION(f_erf, oti::erf(y))
+OTI_DEVICE_FUNCTION(f_erfc, oti::erfc(x))
+OTI_DEVICE_FUNCTION(f_log10, oti::log10(x))
+OTI_DEVICE_FUNCTION(f_pow_xy, oti::pow(x, y))
+// otinum only (interop.hpp)
+OTI_DEVICE_FUNCTION(f_exp2, oti::exp2(x))
+OTI_DEVICE_FUNCTION(f_log2, oti::log2(x))
+OTI_DEVICE_FUNCTION(f_hypot, oti::hypot(x, y))
+OTI_DEVICE_FUNCTION(f_hypot3, oti::hypot(x, y, x - y))
 
 #undef OTI_DEVICE_FUNCTION
 
@@ -128,13 +147,32 @@ int check(char const* shape)
 }
 
 template <class T>
+struct is_otinum : std::false_type {};
+
+template <int M, int N, class C>
+struct is_otinum<oti::otinum<M, N, C>> : std::true_type {};
+
+int cases = 0;
+
+template <class T>
 int check_all(char const* shape)
 {
-    return check<T, f_exp>(shape) + check<T, f_log>(shape) + check<T, f_pow_2_5>(shape) +
-           check<T, f_pow_3>(shape) + check<T, f_sqrt>(shape) + check<T, f_cbrt>(shape) +
-           check<T, f_sin>(shape) + check<T, f_cos>(shape) + check<T, f_tan>(shape) +
-           check<T, f_atan>(shape) + check<T, f_div>(shape) + check<T, f_inv>(shape) +
-           check<T, f_sinh>(shape) + check<T, f_mul>(shape) + check<T, f_composite>(shape);
+    int bad = check<T, f_exp>(shape) + check<T, f_log>(shape) + check<T, f_pow_2_5>(shape) +
+              check<T, f_pow_3>(shape) + check<T, f_sqrt>(shape) + check<T, f_cbrt>(shape) +
+              check<T, f_sin>(shape) + check<T, f_cos>(shape) + check<T, f_tan>(shape) +
+              check<T, f_atan>(shape) + check<T, f_div>(shape) + check<T, f_inv>(shape) +
+              check<T, f_sinh>(shape) + check<T, f_mul>(shape) + check<T, f_composite>(shape) +
+              check<T, f_cosh>(shape) + check<T, f_tanh>(shape) + check<T, f_asin>(shape) +
+              check<T, f_acos>(shape) + check<T, f_atanh>(shape) + check<T, f_asinh>(shape) +
+              check<T, f_acosh>(shape) + check<T, f_erf>(shape) + check<T, f_erfc>(shape) +
+              check<T, f_log10>(shape) + check<T, f_pow_xy>(shape);
+    cases += 26 * 3;
+    if constexpr (is_otinum<T>::value) {
+        bad += check<T, f_exp2>(shape) + check<T, f_log2>(shape) + check<T, f_hypot>(shape) +
+               check<T, f_hypot3>(shape);
+        cases += 4 * 3;
+    }
+    return bad;
 }
 
 } // namespace
@@ -153,9 +191,9 @@ int main(int argc, char** argv)
     }
     Kokkos::finalize();
     if (bad) {
-        std::printf("test_recurrences_kokkos: %d of 225 cases FAILED\n", bad);
+        std::printf("test_recurrences_kokkos: %d of %d cases FAILED\n", bad, cases);
         return 1;
     }
-    std::printf("test_recurrences_kokkos: device matches host in all 225 cases\n");
+    std::printf("test_recurrences_kokkos: device matches host in all %d cases\n", cases);
     return 0;
 }
