@@ -53,6 +53,7 @@ if(OTI_BUILD_TESTS)
         tests/test_linear_arithmetic.cpp
         tests/test_multiplication_division.cpp
         tests/test_profile.cpp
+        tests/test_recurrences.cpp
         tests/test_soa_span.cpp
         tests/test_trig_hyperbolic.cpp
         tests/test_truncated_operations.cpp
@@ -101,6 +102,10 @@ if(OTI_ENABLE_KOKKOS)
     add_executable(test_validity_kokkos tests/test_validity_kokkos.cpp)
     target_link_libraries(test_validity_kokkos PRIVATE otinum_headers)
     add_test(NAME test_validity_kokkos COMMAND test_validity_kokkos)
+
+    add_executable(test_recurrences_kokkos tests/test_recurrences_kokkos.cpp)
+    target_link_libraries(test_recurrences_kokkos PRIVATE otinum_headers)
+    add_test(NAME test_recurrences_kokkos COMMAND test_recurrences_kokkos)
 
     if(OTI_BUILD_BENCHMARKS)
         add_executable(benchmark_soa_layout tests/benchmark_soa_layout.cpp)
