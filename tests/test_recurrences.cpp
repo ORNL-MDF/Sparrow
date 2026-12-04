@@ -23,7 +23,9 @@
 //     non-finite input: scalar value, NaN derivatives) directly.
 //  3. Exact results: constants keep exactly zero derivatives, pow(x, 0) and
 //     pow(x, 1) are exact, and every real part equals the scalar <cmath> call
-//     (and double a / b) bit for bit.
+//     (and double a / b) bit for bit, at fixed points and over 20000 random
+//     inputs per function. The exception is sin and cos, within 1 ulp (the
+//     compiler may compute them with one sincos call).
 //  4. Division against otinum's inv() (a separate solver), b * (a / b) = a,
 //     and the singular-divisor contract.
 
@@ -1113,6 +1115,70 @@ void division_real_part_bits()
     }
 }
 
+// Every real part equals its <cmath> call bit for bit, over 20000 random inputs
+// per function; exact_results() checks only a handful of points. The one
+// exception is sin and cos, which compute both sin(u0) and cos(u0): GCC (and
+// Clang without math errno) merge the pair into one sincos call, as they would
+// in double code that computes both, and glibc's sincos differs from sin and
+// cos by 1 ulp on about 0.06% of inputs, equally accurate (both within 0.52
+// ulp). So sin and cos must be within 1 ulp of the standalone call (decided
+// 2026-12-04, not worth an asm barrier). The reference reads u through a
+// volatile so the compiler can't merge it into the OTI call's sincos.
+bool within_one_ulp(double got, double ref)
+{
+    return same_bits(got, ref) || got == std::nextafter(ref, HUGE_VAL) ||
+           got == std::nextafter(ref, -HUGE_VAL);
+}
+
+template <class T>
+void real_part_bits_dense()
+{
+    char shape[48];
+    shape_name<T>::print(shape, sizeof shape);
+    struct ranged {
+        func f;
+        double lo, hi;
+    };
+    ranged const all[] = {
+        {{fn::exp, 0, "exp"}, -20, 20},      {{fn::log, 0, "log"}, 1e-3, 1e3},
+        {{fn::pow, 2.5, "pow(2.5)"}, 1e-2, 1e2}, {{fn::cbrt, 0, "cbrt"}, -1e2, 1e2},
+        {{fn::sin, 0, "sin"}, -10, 10},      {{fn::cos, 0, "cos"}, -10, 10},
+        {{fn::recip, 0, "1/x"}, 0.1, 10},    {{fn::sqrt, 0, "sqrt"}, 1e-3, 1e2},
+        {{fn::tan, 0, "tan"}, -1.5, 1.5},    {{fn::sinh, 0, "sinh"}, -10, 10},
+        {{fn::cosh, 0, "cosh"}, -10, 10},    {{fn::tanh, 0, "tanh"}, -5, 5},
+        {{fn::atan, 0, "atan"}, -10, 10},    {{fn::asin, 0, "asin"}, -0.999, 0.999},
+        {{fn::acos, 0, "acos"}, -0.999, 0.999}, {{fn::asinh, 0, "asinh"}, -10, 10},
+        {{fn::acosh, 0, "acosh"}, 1.001, 100}, {{fn::atanh, 0, "atanh"}, -0.999, 0.999},
+        {{fn::erf, 0, "erf"}, -4, 4},        {{fn::erfc, 0, "erfc"}, -4, 6},
+        {{fn::exp2, 0, "exp2"}, -30, 30},    {{fn::log2, 0, "log2"}, 1e-3, 1e3},
+        {{fn::log10, 0, "log10"}, 1e-3, 1e3}};
+    std::mt19937_64 gen(2026);
+    unsigned state = 41u;
+    for (auto const& r : all) {
+        if (otinum_only(r.f.f) && !is_otinum<T>::value) {
+            continue;
+        }
+        std::uniform_real_distribution<double> u(r.lo, r.hi);
+        bool const sincos_pair = r.f.f == fn::sin || r.f.f == fn::cos;
+        int mismatches = 0;
+        double first = 0.0;
+        for (int i = 0; i < 20000; ++i) {
+            double const u0 = u(gen);
+            volatile double opaque = u0;
+            double const ref = scalar(r.f, opaque);
+            double const got = apply(r.f, random_input<T>(u0, state))[0];
+            if (!(sincos_pair ? within_one_ulp(got, ref) : same_bits(got, ref))) {
+                first = mismatches++ ? first : u0;
+            }
+        }
+        if (mismatches) {
+            std::fprintf(stderr, "FAIL %s %s: real part differs from <cmath>%s in %d of 20000 (first at %a)\n",
+                         shape, r.f.name, sincos_pair ? " by more than 1 ulp" : "", mismatches, first);
+            ++failures;
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -1161,6 +1227,8 @@ int main()
     exact_results<oti::otinum<2, 6>>();
     exact_results<oti::otinum<3, 4>>();
     exact_results<oti::diagnum<3, 4>>();
+    real_part_bits_dense<oti::otinum<2, 2>>();
+    real_part_bits_dense<oti::diagnum<3, 4>>();
 
     // 4. Division.
     division_identities<oti::otinum<1, 8>>();
