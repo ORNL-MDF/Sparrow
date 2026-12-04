@@ -67,6 +67,7 @@ If you are new to the project:
    tutorials/soa_layout
    tutorials/mpi/index
    tutorials/integration
+   tutorials/checking_an_integration
 
 .. toctree::
    :maxdepth: 2

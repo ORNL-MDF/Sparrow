@@ -29,6 +29,9 @@ These tutorials focus on practical workflows:
   application that stacks **MPI** for distribution and **Kokkos** for on-node /
   GPU parallelism -- the dependency model, the device transport pattern, the
   CMake recipe, and the toolchain pitfalls.
+* :doc:`checking_an_integration` checks a ``double`` to ``otinum`` swap two
+  ways: the real parts against the ``double`` build, bit for bit, and the
+  derivatives against finite differences.
 
 The first three tutorials are ordinary C++ programs and include their expected
 terminal output. The Kokkos tutorials focus on backend configuration and test
@@ -48,3 +51,4 @@ execution.
    soa_layout
    mpi/index
    integration
+   checking_an_integration

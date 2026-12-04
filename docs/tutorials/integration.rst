@@ -40,7 +40,10 @@ The core move is to replace the scalar type your kernel computes in with an
 typedef) needs no logic changes -- the overloaded arithmetic and ``<cmath>``
 surface carry the derivatives through. See :doc:`basic_usage` and
 :doc:`directional_derivatives` for the seeding patterns. Nothing here involves
-MPI or Kokkos yet; this step works in ordinary serial C++.
+MPI or Kokkos yet; this step works in ordinary serial C++. Once the kernel
+runs, :doc:`checking_an_integration` checks the swap: the real parts against
+the ``double`` build, bit for bit, and the derivatives against finite
+differences.
 
 Step 2 -- Make It Device-Callable (Kokkos)
 ------------------------------------------
@@ -192,6 +195,8 @@ Checklist
 ---------
 
 * Swap your kernel's scalar type to ``otinum`` -- no logic change.
+* Check the swap both ways (:doc:`checking_an_integration`): real parts
+  against the ``double`` build, derivatives against finite differences.
 * Define ``OTI_ENABLE_KOKKOS`` and use ``Kokkos::View<OTINumber*>`` for device arrays.
 * Commit ``oti::mpi::make_datatype<OTINumber>()`` once per shape; send OTI numbers in OTI number units.
 * For MPI + GPU, branch on ``MPIX_Query_cuda_support()`` with a host-staging
