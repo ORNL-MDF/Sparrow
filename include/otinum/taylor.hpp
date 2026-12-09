@@ -356,7 +356,7 @@ OTI_FUNCTION array<Coeff, N + 1> asin_coeffs(Coeff x) noexcept
     out[0] = oti_asin(x);
     if constexpr (N > 0) {
         Coeff const p = Coeff(-0.5);
-        Coeff const s0 = Coeff(1) - x * x;
+        Coeff const s0 = (Coeff(1) - x) * (Coeff(1) + x); // no cancellation near +-1
         Coeff const s1 = Coeff(-2) * x;
         Coeff const s2 = Coeff(-1);
         array<Coeff, N + 1> w{};
@@ -435,7 +435,7 @@ OTI_FUNCTION array<Coeff, N + 1> acosh_coeffs(Coeff x) noexcept
     out[0] = oti_acosh(x);
     if constexpr (N > 0) {
         Coeff const p = Coeff(-0.5);
-        Coeff const s0 = x * x - Coeff(1);
+        Coeff const s0 = (x - Coeff(1)) * (x + Coeff(1)); // no cancellation near 1
         Coeff const s1 = Coeff(2) * x;
         Coeff const s2 = Coeff(1);
         array<Coeff, N + 1> w{};
@@ -468,7 +468,7 @@ OTI_FUNCTION array<Coeff, N + 1> atanh_coeffs(Coeff x) noexcept
     array<Coeff, N + 1> out{};
     out[0] = oti_atanh(x);
     if constexpr (N > 0) {
-        Coeff const d0 = Coeff(1) - x * x;
+        Coeff const d0 = (Coeff(1) - x) * (Coeff(1) + x); // no cancellation near +-1
         Coeff const d1 = Coeff(-2) * x;
         Coeff const d2 = Coeff(-1);
         array<Coeff, N + 1> g{};
@@ -533,6 +533,141 @@ OTI_FUNCTION array<Coeff, N + 1> erfc_coeffs(Coeff x) noexcept
     return out;
 }
 
+// The generators below serve the reference algorithms only (the naive and
+// lookup paths), for functions whose library algorithm is a recurrence. Each
+// takes its real part from the scalar <cmath> call, as the recurrence does.
+
+// sqrt: x^(1/2) with the real part from std::sqrt (pow(x, 0.5) is not always
+// bit-identical to it). Non-finite at x <= 0 and for non-finite x.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> sqrt_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out = pow_coeffs<N, Coeff>(x, Coeff(0.5));
+    out[0] = oti_sqrt(x);
+    return out;
+}
+
+// The derivatives of sinh alternate sinh, cosh; those of cosh alternate cosh,
+// sinh. Each is computed directly, so nothing cancels near 0, unlike
+// (exp(x) - exp(-x)) / 2.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> sinh_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const s = oti_sinh(x);
+    Coeff const c = oti_cosh(x);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            (k % 2 == 0 ? s : c) / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> cosh_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const s = oti_sinh(x);
+    Coeff const c = oti_cosh(x);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            (k % 2 == 0 ? c : s) / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
+// tan and tanh from the Riccati equation t' = q, q = 1 + kappa t^2 (kappa = +1
+// for tan, -1 for tanh), in Taylor coefficients:
+//   t[k + 1] = q[k] / (k + 1),   q[k] = kappa sum_{j=0..k} t[j] t[k - j] (k >= 1),
+// with q[0] given: 1 + tan^2 x, or sech^2 x computed directly for tanh (1 - t0^2
+// would cancel for large |x|).
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> riccati_coeffs(Coeff t0, Coeff q0, Coeff kappa) noexcept
+{
+    array<Coeff, N + 1> t{};
+    t[0] = t0;
+    if constexpr (N > 0) {
+        array<Coeff, N> q{};
+        q[0] = q0;
+        for (int k = 0; k < N; ++k) {
+            if (k >= 1) {
+                Coeff acc = Coeff(0);
+                for (int j = 0; j <= k; ++j) {
+                    acc += t[static_cast<std::size_t>(j)] * t[static_cast<std::size_t>(k - j)];
+                }
+                q[static_cast<std::size_t>(k)] = kappa * acc;
+            }
+            t[static_cast<std::size_t>(k + 1)] =
+                q[static_cast<std::size_t>(k)] / static_cast<Coeff>(k + 1);
+        }
+    } else {
+        (void)q0;
+        (void)kappa;
+    }
+    return t;
+}
+
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> tan_coeffs(Coeff x) noexcept
+{
+    Coeff const t0 = oti_tan(x);
+    return riccati_coeffs<N, Coeff>(t0, Coeff(1) + t0 * t0, Coeff(1));
+}
+
+// Once cosh overflows, sech^2 is 0 and so is every derivative.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> tanh_coeffs(Coeff x) noexcept
+{
+    Coeff const sech = Coeff(1) / oti_cosh(x);
+    return riccati_coeffs<N, Coeff>(oti_tanh(x), sech * sech, Coeff(-1));
+}
+
+// exp2: the k-th coefficient is exp2(x) (ln 2)^k / k!.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> exp2_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const y0 = oti_exp2(x);
+    Coeff const ln2 = static_cast<Coeff>(0.69314718055994530942);
+    Coeff power = Coeff(1);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            y0 * power / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+        power *= ln2;
+    }
+    return out;
+}
+
+// log in base b: log's derivative coefficients scaled by s = 1 / ln b, with the
+// real part y0 from the scalar log2 / log10.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> log_base_coeffs(Coeff x, Coeff y0, Coeff s) noexcept
+{
+    array<Coeff, N + 1> out = log_coeffs<N, Coeff>(x);
+    out[0] = y0;
+    for (int k = 1; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] *= s;
+    }
+    return out;
+}
+
+// exp's coefficients seeded with a given value y0 = exp(x0): y0 / k!. Composed
+// with y log x, this gives x^y with std::pow's real part, and derivatives
+// scaled by that same accurate value.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> seeded_exp_coeffs(Coeff y0) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] = y0 / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
 // ---- recurrence front-ends ----------------------------------------------------
 //
 // Generic over any OTI-like type with a table_type (otinum and diagnum). On the
@@ -554,6 +689,62 @@ OTI_FUNCTION T singular_result(typename T::coeff_type real) noexcept
         out[static_cast<std::size_t>(i)] = static_cast<typename T::coeff_type>(NAN);
     }
     return T::from_coeffs(out);
+}
+
+// Taylor composition for the reference algorithms, with the library's domain
+// rule: a non-finite input gives the scalar value with NaN derivatives. (Off
+// the open domain the coefficients are non-finite, and apply_scalar's own
+// contract gives the same result. A non-finite input can still have finite
+// coefficients, such as atan at inf, where apply_scalar alone would give zero
+// derivatives.)
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> apply_scalar_reference(array<Coeff, N + 1> const& t,
+                                                        otinum<M, N, Coeff> const& value) noexcept
+{
+    if (!oti_isfinite(value.real())) {
+        return singular_result<otinum<M, N, Coeff>>(t[0]);
+    }
+    return apply_scalar(t, value);
+}
+
+// The Euler operator E (each coefficient times its total order) and its inverse
+// on the nilpotent part, for the reference algorithms (runtime loops).
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_euler(otinum<M, N, Coeff> v) noexcept
+{
+    v[0] = Coeff(0);
+    for (int i = 1; i < otinum<M, N, Coeff>::ncoeffs; ++i) {
+        v[i] *= static_cast<Coeff>(tables<M, N>::order_of_value(i));
+    }
+    return v;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_inverse_euler(otinum<M, N, Coeff> v) noexcept
+{
+    v[0] = Coeff(0);
+    for (int i = 1; i < otinum<M, N, Coeff>::ncoeffs; ++i) {
+        v[i] /= static_cast<Coeff>(tables<M, N>::order_of_value(i));
+    }
+    return v;
+}
+
+// hypot for the reference algorithms: r E(r) = q, with q = x E(x) + y E(y)
+// [+ z E(z)] and r0 the scalar hypot (finite, > 0), solved with whole-number
+// operations. With r = r0 + rho, rho = E^-1((q - rho E(rho)) / r0). The
+// order-k part of rho E(rho) reads rho below order k only, so each pass fixes
+// one more order and N passes are exact. Like table_hypot_recurrence, it never
+// squares r0, so every finite magnitude works.
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_hypot(otinum<M, N, Coeff> const& q, Coeff r0) noexcept
+{
+    Coeff const inv_r0 = Coeff(1) / r0;
+    otinum<M, N, Coeff> rho = reference_inverse_euler(q * inv_r0); // exact at order 1
+    for (int pass = 2; pass <= N; ++pass) {
+        rho = reference_inverse_euler((q - rho * reference_euler(rho)) * inv_r0);
+    }
+    rho[0] = r0;
+    return rho;
 }
 
 // Singular on overflow and for a non-finite input: exp(-inf) is 0 with NaN

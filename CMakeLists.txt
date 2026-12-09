@@ -54,6 +54,7 @@ if(OTI_BUILD_TESTS)
         tests/test_multiplication_division.cpp
         tests/test_profile.cpp
         tests/test_recurrences.cpp
+        tests/test_reference_paths.cpp
         tests/test_soa_span.cpp
         tests/test_trig_hyperbolic.cpp
         tests/test_truncated_operations.cpp
@@ -68,10 +69,20 @@ if(OTI_BUILD_TESTS)
         add_test(NAME "${test_name}" COMMAND "${test_name}")
     endforeach()
 
+    # Tests that also run on the reference algorithms: the naive and lookup
+    # paths, and the unrolled path with OTI_BENCHMARK_REFERENCE_ALGORITHMS.
+    # test_reference_paths also checks that paths 0 and 1 instantiate none of the
+    # unrolled algorithms.
+    set(OTI_REFERENCE_TEST_SOURCES
+        tests/test_multiplication_division.cpp
+        tests/test_exp_log_pow.cpp
+        tests/test_trig_hyperbolic.cpp
+        tests/test_interop.cpp
+        tests/test_reference_paths.cpp
+    )
+
     foreach(arithmetic_path 0 1)
-        foreach(test_source
-                tests/test_multiplication_division.cpp
-                tests/test_exp_log_pow.cpp)
+        foreach(test_source IN LISTS OTI_REFERENCE_TEST_SOURCES)
             get_filename_component(base_name "${test_source}" NAME_WE)
             set(test_name "${base_name}_benchmark_path_${arithmetic_path}")
             add_executable("${test_name}" "${test_source}")
@@ -84,9 +95,7 @@ if(OTI_BUILD_TESTS)
     endforeach()
 
     # The unrolled path with the reference algorithms (bench_arithmetic_unrolled).
-    foreach(test_source
-            tests/test_multiplication_division.cpp
-            tests/test_exp_log_pow.cpp)
+    foreach(test_source IN LISTS OTI_REFERENCE_TEST_SOURCES)
         get_filename_component(base_name "${test_source}" NAME_WE)
         set(test_name "${base_name}_benchmark_reference")
         add_executable("${test_name}" "${test_source}")
