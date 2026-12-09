@@ -4,12 +4,15 @@ CSVs into one directory.
 
 Each benchmark isolates one optimization and emits the shared tidy schema
 (see bench_common.hpp). The arithmetic benchmark is a compile-time switch over
-the whole otinum, so it is built once per path; its three binaries' rows are
-concatenated into one file. The others toggle their variant internally.
+the whole otinum, so it is built once per path. Its naive, lookup and unrolled
+binaries (all with the reference algorithms) go into bench_arithmetic.csv; the
+unrolled rows, relabeled "reference", and the library binary (the default
+library: one-pass division, recurrences) go into bench_arithmetic_algorithms.csv.
+The others toggle their variant internally.
 
 Outputs (one CSV per benchmark, plus metadata.json):
-  bench_arithmetic.csv  bench_alignment_source_update_gather.csv
-  bench_layout.csv  bench_fused.csv
+  bench_arithmetic.csv  bench_arithmetic_algorithms.csv
+  bench_alignment_source_update_gather.csv  bench_layout.csv  bench_fused.csv
 """
 
 import argparse
@@ -23,7 +26,8 @@ from pathlib import Path
 SINGLE = ["layout", "fused"]
 ARITH = {"naive": "bench_arithmetic_naive",
          "lookup": "bench_arithmetic_lookup",
-         "unrolled": "bench_arithmetic_unrolled"}
+         "unrolled": "bench_arithmetic_unrolled",
+         "library": "bench_arithmetic_library"}
 ALIGN_SOURCE_UPDATE_GATHER = {
     "natural": "bench_alignment_source_update_gather_natural",
     "aligned": "bench_alignment_source_update_gather_aligned",
@@ -110,8 +114,10 @@ def main():
 
     written = {}
 
-    # Arithmetic: three path binaries, one file.
-    header, all_rows = None, []
+    # Arithmetic: four binaries, two files. The table paths (naive, lookup,
+    # unrolled, all with the reference algorithms) go into one; the algorithm
+    # comparison (unrolled relabeled "reference", vs library) into the other.
+    header, by_variant = None, {}
     for variant, target in ARITH.items():
         binary = bench_dir / target
         if not binary.is_file():
@@ -119,12 +125,18 @@ def main():
             continue
         header, rows = run_binary(binary, extra, args.runs)
         check_cuda(rows, args.allow_non_cuda)
-        all_rows.extend(rows)
+        by_variant[variant] = rows
         print(f"ran {target}: {len(rows)} rows")
-    if header and all_rows:
+    paths = [r for v in ("naive", "lookup", "unrolled") for r in by_variant.get(v, [])]
+    if header and paths:
         path = args.output / "bench_arithmetic.csv"
-        path.write_text("\n".join([header, *all_rows]) + "\n")
+        path.write_text("\n".join([header, *paths]) + "\n")
         written["arithmetic"] = path.name
+    if header and "unrolled" in by_variant and "library" in by_variant:
+        reference = [r.replace(",unrolled,", ",reference,", 1) for r in by_variant["unrolled"]]
+        path = args.output / "bench_arithmetic_algorithms.csv"
+        path.write_text("\n".join([header, *reference, *by_variant["library"]]) + "\n")
+        written["arithmetic_algorithms"] = path.name
 
     # Source/update/gather alignment: two real-otinum binaries, one file.
     header, all_rows = None, []

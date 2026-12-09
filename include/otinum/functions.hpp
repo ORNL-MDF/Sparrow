@@ -20,7 +20,7 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> exp(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(exp);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     // One-pass ODE recurrence (see recur_exp in taylor.hpp).
     return detail::recur_exp(value);
 #else
@@ -34,7 +34,7 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> log(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(log);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     // One-pass ODE recurrence; falls back to the power chain off its domain.
     return detail::recur_log(value);
 #else
@@ -64,7 +64,7 @@ template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar
 OTI_FUNCTION otinum<M, N, Coeff> pow(otinum<M, N, Coeff> const& value, Scalar exponent) noexcept
 {
     OTI_PROFILE_COUNT(pow);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     // One-pass ODE recurrence; falls back to the power chain off its domain
     // (including a zero base, where integer powers have finite derivatives).
     return detail::recur_pow(value, static_cast<Coeff>(exponent));
@@ -99,7 +99,7 @@ OTI_FUNCTION otinum<M, N, Coeff> cbrt(otinum<M, N, Coeff> const& value) noexcept
 {
     // cbrt(x) is the real cube root, defined for x < 0 unlike pow(x, 1/3). Its
     // dedicated coefficient generator uses std::cbrt on the real branch.
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     return detail::recur_cbrt(value);
 #else
     return detail::apply_scalar(detail::cbrt_coeffs<N>(value.real()), value);
@@ -110,7 +110,7 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> sin(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(sin);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     // The sin/cos recurrence produces both; return sin.
     otinum<M, N, Coeff> s;
     otinum<M, N, Coeff> c;
@@ -127,7 +127,7 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> cos(otinum<M, N, Coeff> const& value) noexcept
 {
     OTI_PROFILE_COUNT(cos);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     otinum<M, N, Coeff> s;
     otinum<M, N, Coeff> c;
     detail::recur_sincos(value, s, c);

@@ -28,6 +28,24 @@
 #error "OTI_BENCHMARK_ARITHMETIC_PATH must be 0 (no table), 1 (runtime table), or 2 (unrolled)"
 #endif
 
+// Benchmark-only, like the path switch above. The library divides in one pass
+// and computes elementary functions with recurrences; the naive and lookup
+// paths use the reference algorithms instead (a / b as a * inv(b), functions
+// by Taylor composition). Setting this to 1 makes the unrolled path use the
+// reference algorithms too, so bench_arithmetic compares the three paths with
+// the same algorithms, and bench_arithmetic_library isolates the algorithms.
+#ifndef OTI_BENCHMARK_REFERENCE_ALGORITHMS
+#define OTI_BENCHMARK_REFERENCE_ALGORITHMS 0
+#endif
+
+// 1 where the library's own algorithms run: the unrolled path, unless the
+// reference switch is set.
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2 && !OTI_BENCHMARK_REFERENCE_ALGORITHMS
+#define OTI_DETAIL_LIBRARY_ALGORITHMS 1
+#else
+#define OTI_DETAIL_LIBRARY_ALGORITHMS 0
+#endif
+
 namespace oti {
 
 // Sparse multi-index helpers: specify only the nonzero (variable, order) pairs,
@@ -951,14 +969,14 @@ OTI_FUNCTION otinum<M, N, Coeff> operator/(otinum<M, N, Coeff> const& lhs,
 {
     OTI_PROFILE_COUNT(div);
     OTI_PROFILE_COUNT(div_oti);
-#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
     // Solve rhs * q = lhs in one pass (detail/table_algorithms.hpp): about the
     // cost of one product instead of inv() plus a product, and the real part is
     // exactly lhs.real() / rhs.real(), bit-identical to the double quotient.
     return detail::table_divide(lhs, rhs);
 #else
-    // The benchmark-only naive/lookup paths keep the original inv-then-multiply
-    // form, so bench_arithmetic still isolates the table/unrolling axis alone.
+    // Reference algorithm (benchmark-only: the naive and lookup paths, or
+    // OTI_BENCHMARK_REFERENCE_ALGORITHMS): inverse, then a product.
     return lhs * inv(rhs);
 #endif
 }

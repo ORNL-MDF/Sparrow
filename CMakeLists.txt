@@ -82,6 +82,20 @@ if(OTI_BUILD_TESTS)
             add_test(NAME "${test_name}" COMMAND "${test_name}")
         endforeach()
     endforeach()
+
+    # The unrolled path with the reference algorithms (bench_arithmetic_unrolled).
+    foreach(test_source
+            tests/test_multiplication_division.cpp
+            tests/test_exp_log_pow.cpp)
+        get_filename_component(base_name "${test_source}" NAME_WE)
+        set(test_name "${base_name}_benchmark_reference")
+        add_executable("${test_name}" "${test_source}")
+        target_include_directories("${test_name}" PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_compile_definitions("${test_name}" PRIVATE
+            OTI_BENCHMARK_REFERENCE_ALGORITHMS=1)
+        target_link_libraries("${test_name}" PRIVATE otinum_headers)
+        add_test(NAME "${test_name}" COMMAND "${test_name}")
+    endforeach()
 endif()
 
 if(OTI_BUILD_BENCHMARKS)

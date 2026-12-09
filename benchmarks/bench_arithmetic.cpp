@@ -3,12 +3,16 @@
 //
 // The arithmetic implementation is a compile-time switch over the whole otinum
 // (OTI_BENCHMARK_ARITHMETIC_PATH): 0 = naive nested-loop multi-index rank
-// rebuild, 1 = runtime product-table walk, 2 = compile-time-unrolled fold. Build
-// this source once per path (the CMake makes bench_arithmetic_{naive,lookup,
-// unrolled}); the runner concatenates their rows. Each thread runs many ops in
+// rebuild, 1 = runtime product-table walk, 2 = compile-time-unrolled fold. The
+// naive, lookup and unrolled builds all use the reference algorithms (division
+// as a * inv(b), functions by Taylor composition; OTI_BENCHMARK_REFERENCE_
+// ALGORITHMS=1 for the unrolled one), so they differ only in the table path.
+// The library build is the default library: unrolled, with one-pass division
+// and recurrences. The CMake makes bench_arithmetic_{naive,lookup,unrolled,
+// library}; the runner concatenates their rows. Each thread runs many ops in
 // registers, so the reported ns/op reflects the arithmetic itself, not memory.
 //
-// metric = ns_per_op (lower is better). variant comes from the build's path.
+// metric = ns_per_op (lower is better). variant comes from the build's switches.
 //
 // Requires OTI_ENABLE_KOKKOS.
 
@@ -30,8 +34,10 @@
 #define BENCH_VARIANT "naive"
 #elif OTI_BENCHMARK_ARITHMETIC_PATH == 1
 #define BENCH_VARIANT "lookup"
-#else
+#elif OTI_BENCHMARK_REFERENCE_ALGORITHMS
 #define BENCH_VARIANT "unrolled"
+#else
+#define BENCH_VARIANT "library"
 #endif
 
 namespace {
