@@ -67,7 +67,16 @@ measurement run_once(int n_elem, int reps)
         b[0] = static_cast<Coeff>(2.0) + static_cast<Coeff>(1e-6) * i;
         T acc{};
         for (int r = 0; r < reps; ++r) {
-            a[0] += static_cast<Coeff>(1e-9);  // perturb to defeat hoisting/CSE
+            // Perturb every coefficient of both operands, so no part of the
+            // work is loop-invariant. With b fixed the compiler hoists inv(b)
+            // out of a * inv(b); with only the real parts perturbed it hoists
+            // the powers of the nilpotent part out of a Taylor composition
+            // (found 2026-12-04 on a GTX 1650). This adds 2 * ncoeffs
+            // additions per operation, the same in every build.
+            for (int k = 0; k < T::ncoeffs; ++k) {
+                a[k] += static_cast<Coeff>(1e-9);
+                b[k] += static_cast<Coeff>(1e-9);
+            }
             if constexpr (op == MUL) {
                 acc += a * b;
             } else if constexpr (op == DIV) {
