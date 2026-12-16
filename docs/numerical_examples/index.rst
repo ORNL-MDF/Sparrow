@@ -50,6 +50,9 @@ Two themes run through all of them:
    * - :doc:`digital_twin_gp`
      - ``otinum<3, 2>``
      - Gaussian-process twin trained on OTI numbers (JetGP); what each derivative order buys
+   * - :doc:`optimization`
+     - ``diagnum<16, 2>``
+     - the Hessian diagonal from a diagonal OTI number as the starting matrix of L-BFGS
 
 The closed-form examples run through the Python bindings
 (:doc:`../tutorials/python_bindings`); their sources are in
@@ -58,6 +61,8 @@ the research harness on the
 `heat_equation fork <https://github.com/Samm-Py/heat_equation/tree/oti-analysis-and-benchmarks>`_;
 a minimal, PR-ready version of the same conversion is described in
 :doc:`../tutorials/integration`.
+The optimization example stands apart from that sequence: it is a
+self-contained C++ program in ``examples/diagnum/``.
 
 .. toctree::
    :hidden:
@@ -70,3 +75,4 @@ a minimal, PR-ready version of the same conversion is described in
    uq_max_temperature
    digital_twin
    digital_twin_gp
+   optimization

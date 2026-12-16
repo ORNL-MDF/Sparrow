@@ -27,24 +27,21 @@ the full gradient or Hessian.
 Seeding The Direction
 ---------------------
 
-Building ``x0 + vx eps`` takes two steps. ``T x(x0)`` constructs a
-*constant* — real part ``x0``, every derivative coefficient zero — and
-``set_coeff`` then writes the direction component into the first-order slot:
+``T::seed(value, {c})`` builds ``value + c eps`` in one call: the real part of
+an input and its component along the direction.
 
 .. code-block:: cpp
 
    using T = oti::otinum<1, 2>;
 
-   T x(x0);
-   T y(y0);
-   x.set_coeff({1}, vx);   // x = x0 + vx eps
-   y.set_coeff({1}, vy);   // y = y0 + vy eps
+   T x = T::seed(x0, {vx});   // x = x0 + vx eps
+   T y = T::seed(y0, {vy});   // y = y0 + vy eps
 
-``set_coeff(alpha, value)`` is the writing counterpart of ``coeff(alpha)``,
-and ``set_partial`` is the counterpart of ``partial``. For a first-order slot
-the two are interchangeable (``1! = 1``); for higher-order manual seeding,
-prefer ``set_partial`` — it accepts ordinary derivative values and handles
-the ``alpha!`` normalization internally.
+``seed`` writes first-order coefficients only. To set a higher-order
+coefficient by hand, construct the number and use ``set_coeff(alpha, value)``,
+the writing counterpart of ``coeff(alpha)``, or ``set_partial``, the
+counterpart of ``partial``. Prefer ``set_partial``: it accepts ordinary
+derivative values and handles the ``alpha!`` normalization internally.
 
 Complete Example
 ----------------
@@ -93,9 +90,8 @@ perturbation unit per direction. With two directions ``v`` and ``w``, use
 
    using T = oti::otinum<2, 2>;   // 2 directions, order 2
 
-   T x(x0), y(y0);
-   x.set_coeff({1, 0}, vx);  x.set_coeff({0, 1}, wx);
-   y.set_coeff({1, 0}, vy);  y.set_coeff({0, 1}, wy);
+   T x = T::seed(x0, {vx, wx});   // x0 + vx eps_0 + wx eps_1
+   T y = T::seed(y0, {vy, wy});   // y0 + vy eps_0 + wy eps_1
 
    T f = oti::sin(x * y) + oti::exp(x);   // one evaluation
 
@@ -113,10 +109,12 @@ two directions:
 The mixed index is the part you cannot get from two separate
 single-direction evaluations. Here the first template argument counts
 *directions*, not physical inputs, so the coefficient count grows only with
-the number of directions you seed. With many directions, the sparse
-multi-index form from :doc:`basic_usage` works for seeding too —
-``x.set_coeff(oti::sparse({{0, 1}}), vx)`` is equivalent to
-``x.set_coeff({1, 0}, vx)``.
+the number of directions you seed. With many directions, an input that moves
+along only a few of them can be seeded one coefficient at a time with the
+sparse multi-index form from :doc:`basic_usage`:
+``x.set_coeff(oti::sparse({{0, 1}}), vx)`` writes its component along
+direction 0. When the cross terms are not needed, :doc:`diagonal_oti` computes
+the derivatives along each direction without them.
 
 When To Use This Pattern
 ------------------------
