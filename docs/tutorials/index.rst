@@ -9,6 +9,9 @@ These tutorials focus on practical workflows:
   default ``double`` storage.
 * :doc:`directional_derivatives` shows how to seed a line through a larger
   physical input space and compute derivatives along that direction.
+* :doc:`diagonal_oti` introduces ``diagnum``, the OTI number that keeps only
+  the derivatives along each direction: gradients, Hessian diagonals and
+  Laplacians without the mixed terms.
 * :doc:`validity` uses an OTI number as a local surrogate model and asks how far it
   can be trusted: prediction, error estimate, a tolerance-budget trust check,
   per-variable reach, and error attribution.
@@ -33,7 +36,7 @@ These tutorials focus on practical workflows:
   ways: the real parts against the ``double`` build, bit for bit, and the
   derivatives against finite differences.
 
-The first three tutorials are ordinary C++ programs and include their expected
+The first four tutorials are ordinary C++ programs and include their expected
 terminal output. The Kokkos tutorials focus on backend configuration and test
 execution.
 
@@ -43,6 +46,7 @@ execution.
    basic_usage
    float_coefficients
    directional_derivatives
+   diagonal_oti
    validity
    cmake_package
    python_bindings

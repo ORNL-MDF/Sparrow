@@ -13,11 +13,8 @@ int main()
     double vx = 2.0;
     double vy = -1.0;
 
-    T x(x0);
-    T y(y0);
-
-    x.set_coeff({1}, vx);
-    y.set_coeff({1}, vy);
+    T x = T::seed(x0, {vx});   // x0 + vx eps
+    T y = T::seed(y0, {vy});   // y0 + vy eps
 
     T f = oti::sin(x * y) + oti::exp(x);
 
