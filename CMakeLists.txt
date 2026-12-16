@@ -44,6 +44,7 @@ if(OTI_BUILD_TESTS)
         tests/test_comparisons.cpp
         tests/test_construction_access.cpp
         tests/test_diagnum.cpp
+        tests/test_diagnum_interop.cpp
         tests/test_edge_cases.cpp
         tests/test_exp_log_pow.cpp
         tests/test_float_coefficients.cpp

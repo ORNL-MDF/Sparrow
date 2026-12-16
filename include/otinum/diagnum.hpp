@@ -26,7 +26,15 @@
 // binomial(2M+N, N) for the full otinum<M, N> (2.9x fewer at <6,2>, 21x fewer at
 // <6,4>). Stored coefficients: 1 + M*N versus binomial(M+N, N).
 //
+// Besides arithmetic and the elementary functions, the header provides the
+// standard-library glue that otinum/interop.hpp gives otinum: streaming,
+// std::numeric_limits and the remaining <cmath> overloads.
+//
 // This header is outside the otinum.hpp umbrella: include it explicitly.
+
+#include <cmath>
+#include <limits>
+#include <ostream>
 
 #include "otinum/detail/table_algorithms.hpp"
 #include "otinum/taylor.hpp"
@@ -678,4 +686,360 @@ OTI_FUNCTION diagnum<M, N, Coeff> abs(diagnum<M, N, Coeff> const& value) noexcep
     return value;
 }
 
+// ---------------------------------------------------------------------------
+// Standard-library interoperability: the counterpart of otinum/interop.hpp.
+//
+// The conventions are the ones documented there. operator<< prints the real
+// part only, so text output matches a double build. Step functions return a
+// constant. Predicates and selections look at the real part. The dedicated
+// scalar call supplies the real part of exp2, log2, expm1, log1p and hypot.
+// ---------------------------------------------------------------------------
+
+template <int M, int N, class Coeff>
+std::ostream& operator<<(std::ostream& os, diagnum<M, N, Coeff> const& v)
+{
+    return os << v.real();
+}
+
+// Real part followed by the stored coefficients in flat order (all directions
+// of order 1, then order 2, ...), e.g. "2 | [1, 0, 0.5, 0]".
+template <int M, int N, class Coeff>
+std::ostream& print_coeffs(std::ostream& os, diagnum<M, N, Coeff> const& v)
+{
+    os << v.real() << " | [";
+    for (int i = 1; i < diagnum<M, N, Coeff>::ncoeffs; ++i) {
+        if (i > 1) {
+            os << ", ";
+        }
+        os << v[i];
+    }
+    return os << "]";
+}
+
+// Rounding / step functions: the rounded real value, zero derivatives.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> floor(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_floor(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> ceil(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_ceil(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> trunc(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_trunc(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> round(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_round(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> nearbyint(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_nearbyint(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> rint(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return diagnum<M, N, Coeff>(detail::oti_rint(v.real()));
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> fabs(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return abs(v);
+}
+
+// Classification predicates, decided on the real part.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION bool signbit(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return detail::oti_signbit(v.real());
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION bool isnan(diagnum<M, N, Coeff> const& v) noexcept
+{
+    Coeff const r = v.real();
+    return r != r;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION bool isfinite(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return detail::oti_isfinite(v.real());
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION bool isinf(diagnum<M, N, Coeff> const& v) noexcept
+{
+    Coeff const r = v.real();
+    return !detail::oti_isfinite(r) && !(r != r);
+}
+
+// fmax / fmin: the operand selected by real part, returned whole. NaN operands
+// are ignored; exact ties return the first argument.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> fmax(diagnum<M, N, Coeff> const& a,
+                                      diagnum<M, N, Coeff> const& b) noexcept
+{
+    Coeff const ar = a.real();
+    Coeff const br = b.real();
+    if (ar != ar) {
+        return b;
+    }
+    if (br != br) {
+        return a;
+    }
+    return (ar < br) ? b : a;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> fmin(diagnum<M, N, Coeff> const& a,
+                                      diagnum<M, N, Coeff> const& b) noexcept
+{
+    Coeff const ar = a.real();
+    Coeff const br = b.real();
+    if (ar != ar) {
+        return b;
+    }
+    if (br != br) {
+        return a;
+    }
+    return (br < ar) ? b : a;
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmax(diagnum<M, N, Coeff> const& a, Scalar b) noexcept
+{
+    return fmax(a, diagnum<M, N, Coeff>(static_cast<Coeff>(b)));
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmax(Scalar a, diagnum<M, N, Coeff> const& b) noexcept
+{
+    return fmax(diagnum<M, N, Coeff>(static_cast<Coeff>(a)), b);
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmin(diagnum<M, N, Coeff> const& a, Scalar b) noexcept
+{
+    return fmin(a, diagnum<M, N, Coeff>(static_cast<Coeff>(b)));
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmin(Scalar a, diagnum<M, N, Coeff> const& b) noexcept
+{
+    return fmin(diagnum<M, N, Coeff>(static_cast<Coeff>(a)), b);
+}
+
+// copysign(x, y): +/- abs(x) by the sign of y's real part; y adds no derivative.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> copysign(diagnum<M, N, Coeff> const& x,
+                                          diagnum<M, N, Coeff> const& y) noexcept
+{
+    return detail::oti_signbit(y.real()) ? -abs(x) : abs(x);
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> copysign(diagnum<M, N, Coeff> const& x, Scalar y) noexcept
+{
+    return detail::oti_signbit(static_cast<Coeff>(y)) ? -abs(x) : abs(x);
+}
+
+// hypot: the real part is the scalar hypot's, and the derivatives come from
+// r E(r) = x E(x) + y E(y) [+ z E(z)], which never squares a real part. NaN
+// derivatives at the origin and for non-finite inputs.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> hypot(diagnum<M, N, Coeff> const& x,
+                                       diagnum<M, N, Coeff> const& y) noexcept
+{
+    using T = diagnum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), y.real());
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r);
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x) + y * detail::table_euler(y), r);
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> hypot(diagnum<M, N, Coeff> const& x,
+                                       diagnum<M, N, Coeff> const& y,
+                                       diagnum<M, N, Coeff> const& z) noexcept
+{
+    using T = diagnum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), y.real(), z.real());
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r);
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x) + y * detail::table_euler(y) +
+                                              z * detail::table_euler(z),
+                                          r);
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> hypot(diagnum<M, N, Coeff> const& x, Scalar y) noexcept
+{
+    using T = diagnum<M, N, Coeff>;
+    Coeff const r = detail::oti_hypot(x.real(), static_cast<Coeff>(y));
+    if (!(r > Coeff(0)) || !detail::oti_isfinite(r)) {
+        return detail::singular_result<T>(r);
+    }
+    return detail::table_hypot_recurrence(x * detail::table_euler(x), r); // E(constant) = 0
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> hypot(Scalar x, diagnum<M, N, Coeff> const& y) noexcept
+{
+    return hypot(y, x);
+}
+
+// fmod / remainder: x - n * y with the integer quotient n frozen from the real
+// parts (trunc for fmod, round-half-to-even for remainder).
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> fmod(diagnum<M, N, Coeff> const& x,
+                                      diagnum<M, N, Coeff> const& y) noexcept
+{
+    Coeff const n = detail::oti_trunc(x.real() / y.real());
+    return x - n * y;
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmod(diagnum<M, N, Coeff> const& x, Scalar y) noexcept
+{
+    Coeff const yc = static_cast<Coeff>(y);
+    Coeff const n = detail::oti_trunc(x.real() / yc);
+    return x - n * yc;
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> fmod(Scalar x, diagnum<M, N, Coeff> const& y) noexcept
+{
+    Coeff const xc = static_cast<Coeff>(x);
+    Coeff const n = detail::oti_trunc(xc / y.real());
+    return xc - n * y;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> remainder(diagnum<M, N, Coeff> const& x,
+                                           diagnum<M, N, Coeff> const& y) noexcept
+{
+    Coeff const n = detail::oti_nearbyint(x.real() / y.real());
+    return x - n * y;
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> remainder(diagnum<M, N, Coeff> const& x, Scalar y) noexcept
+{
+    Coeff const yc = static_cast<Coeff>(y);
+    Coeff const n = detail::oti_nearbyint(x.real() / yc);
+    return x - n * yc;
+}
+
+template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>
+OTI_FUNCTION diagnum<M, N, Coeff> remainder(Scalar x, diagnum<M, N, Coeff> const& y) noexcept
+{
+    Coeff const xc = static_cast<Coeff>(x);
+    Coeff const n = detail::oti_nearbyint(xc / y.real());
+    return xc - n * y;
+}
+
+// Base-2 exp / log: real parts from the scalar exp2 / log2, derivatives from
+// the exp and log recurrences.
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> exp2(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return detail::recur_exp2(v);
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> log2(diagnum<M, N, Coeff> const& v) noexcept
+{
+    return detail::recur_log2(v);
+}
+
+// expm1 / log1p: the derivatives of exp(x) and log(1 + x), with the real part
+// from the dedicated scalar call (accurate near zero).
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> expm1(diagnum<M, N, Coeff> const& v) noexcept
+{
+    diagnum<M, N, Coeff> out = exp(v);
+    out[0] = detail::oti_expm1(v.real());
+    return out;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION diagnum<M, N, Coeff> log1p(diagnum<M, N, Coeff> const& v) noexcept
+{
+    diagnum<M, N, Coeff> out = log(diagnum<M, N, Coeff>(Coeff(1)) + v);
+    out[0] = detail::oti_log1p(v.real());
+    return out;
+}
+
 } // namespace oti
+
+// std::numeric_limits: every query forwards to the coefficient type's. Values
+// are lifted to a diagnum constant (zero derivatives). is_iec559 is false: a
+// diagnum is not a bit-for-bit IEEE-754 float.
+namespace std {
+
+template <int M, int N, class Coeff>
+class numeric_limits<oti::diagnum<M, N, Coeff>> {
+    using T = oti::diagnum<M, N, Coeff>;
+    using B = std::numeric_limits<Coeff>;
+
+public:
+    static constexpr bool is_specialized = true;
+
+    static OTI_CONSTEXPR_FUNCTION T min() noexcept { return T(B::min()); }
+    static OTI_CONSTEXPR_FUNCTION T max() noexcept { return T(B::max()); }
+    static OTI_CONSTEXPR_FUNCTION T lowest() noexcept { return T(B::lowest()); }
+    static OTI_CONSTEXPR_FUNCTION T epsilon() noexcept { return T(B::epsilon()); }
+    static OTI_CONSTEXPR_FUNCTION T round_error() noexcept { return T(B::round_error()); }
+    static OTI_CONSTEXPR_FUNCTION T infinity() noexcept { return T(B::infinity()); }
+    static OTI_CONSTEXPR_FUNCTION T quiet_NaN() noexcept { return T(B::quiet_NaN()); }
+    static OTI_CONSTEXPR_FUNCTION T signaling_NaN() noexcept { return T(B::signaling_NaN()); }
+    static OTI_CONSTEXPR_FUNCTION T denorm_min() noexcept { return T(B::denorm_min()); }
+
+    static constexpr int digits = B::digits;
+    static constexpr int digits10 = B::digits10;
+    static constexpr int max_digits10 = B::max_digits10;
+    static constexpr bool is_signed = B::is_signed;
+    static constexpr bool is_integer = B::is_integer;
+    static constexpr bool is_exact = B::is_exact;
+    static constexpr int radix = B::radix;
+    static constexpr int min_exponent = B::min_exponent;
+    static constexpr int max_exponent = B::max_exponent;
+    static constexpr int min_exponent10 = B::min_exponent10;
+    static constexpr int max_exponent10 = B::max_exponent10;
+    static constexpr bool has_infinity = B::has_infinity;
+    static constexpr bool has_quiet_NaN = B::has_quiet_NaN;
+    static constexpr bool has_signaling_NaN = B::has_signaling_NaN;
+    static constexpr float_denorm_style has_denorm = B::has_denorm;
+    static constexpr bool has_denorm_loss = B::has_denorm_loss;
+    static constexpr float_round_style round_style = B::round_style;
+    static constexpr bool is_iec559 = false;
+    static constexpr bool is_bounded = B::is_bounded;
+    static constexpr bool is_modulo = B::is_modulo;
+    static constexpr bool traps = B::traps;
+    static constexpr bool tinyness_before = B::tinyness_before;
+};
+
+} // namespace std
