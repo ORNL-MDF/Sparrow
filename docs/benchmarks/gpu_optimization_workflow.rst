@@ -1,11 +1,14 @@
 GPU Optimization Benchmark Workflow
 ===================================
 
-This benchmark suite isolates four GPU optimization questions in the
+This benchmark suite isolates five GPU optimization questions in the
 library:
 
 * arithmetic path: naive coefficient convolution, runtime lookup tables, and
   compile-time unrolled product folds;
+* division and function algorithms: the library's one-pass division and
+  function recurrences versus multiplying by an inverse and composing a Taylor
+  polynomial;
 * coefficient alignment: natural coefficient alignment versus the library's
   conditional 8-, 16-, or 32-byte alignment, measured on the real-``otinum`` kernels
   of an explicit finite-element PDE step (source/load eval, operator apply,
@@ -35,7 +38,13 @@ Benchmark Programs
    It measures multiplication, division, and elementary-function composition. It
    is built as three binaries because the arithmetic implementation is selected
    by ``OTI_BENCHMARK_ARITHMETIC_PATH``: ``naive``, ``lookup``, and
-   ``unrolled``.
+   ``unrolled``. All three divide and compose functions with the same
+   algorithms, so they differ only in how the product terms are found.
+
+   A fourth binary, ``library``, is the library as it ships: the unrolled path
+   with its own division and function algorithms. Set against ``unrolled``, it
+   answers a second question: how much do those algorithms save once the
+   tables are already unrolled?
 
 ``bench_alignment_source_update_gather``
    Question: does the library's conditional ``otinum`` alignment -- which
@@ -93,17 +102,19 @@ The generic plotter renders any one CSV or a directory of ``bench_*.csv`` files:
 
    python3 benchmarks/plot_benchmark.py benchmarks/results
 
-The validation run shown below was collected on an NVIDIA GeForce GTX 1650 with
-``--runs 5`` of 11 repetitions each -- 55 pooled samples per configuration, of
-which the plotter takes the median -- so that run-to-run variance (cold start,
-GPU clock state) is smoothed out, not just back-to-back jitter.
+The results shown below were collected on an NVIDIA GeForce GTX 1650 with five
+launches of each binary and 11 repetitions per launch, which is what
+``--runs 5`` does. That gives 55 pooled samples per configuration, of which the
+plotter takes the median, so that run-to-run variance (cold start, GPU clock
+state) is smoothed out, not just back-to-back jitter.
 
 Arithmetic
 ----------
 
 ``bench_arithmetic`` compares the naive implementation against lookup-table and
 compile-time-unrolled paths for multiplication, division, and scalar-function
-composition.
+composition. The three paths use the same division and function algorithms, so
+each panel compares one computation done three ways.
 
 .. image:: ../_static/benchmarks/bench_arithmetic.png
    :alt: Arithmetic benchmark plot
@@ -231,14 +242,16 @@ contributions:
    Uses the same product tables, but as compile-time indices in a parameter
    pack. The compiler sees literal coefficient offsets and can emit a
    straight-line sequence of loads and fused multiply-adds instead of a runtime
-   loop over table entries. This can be faster, especially in division and
-   scalar-function composition, but it also increases generated code size and
-   can be close to the lookup path for very small algebras.
+   loop over table entries. For small algebras the compiler unrolls the lookup
+   loop on its own, and the two paths then cost the same. For larger ones it
+   does not, and the unrolled path is faster by orders of magnitude; the
+   results below show where that happens. The unrolled path also increases
+   generated code size.
 
    Mechanically, this is selected by the benchmark compile definition
    ``OTI_BENCHMARK_ARITHMETIC_PATH=2``. That is not a compiler optimization flag
    like ``-O3``; it chooses a different implementation branch in the library
-   headers. The benchmark CMake builds three arithmetic binaries from the same
+   headers. The benchmark CMake builds the three path binaries from the same
    source file:
 
    .. code-block:: text
@@ -249,8 +262,10 @@ contributions:
 
    In the unrolled branch, ``std::make_index_sequence<nproducts>`` creates the
    compile-time indices ``P...`` and the multiplication loop becomes a fold
-   expression over ``product_terms[P]``. Normal library builds use this current
-   path by default.
+   expression over ``product_terms[P]``. Normal library builds use this path by
+   default, and their multiplication is exactly the ``unrolled`` one measured
+   here. Their division and functions use different algorithms, which
+   :ref:`the next section <benchmarks-algorithms>` measures.
 
    The difference from ``lookup`` is that the table position is no longer a
    runtime variable. Conceptually, the lookup path is:
@@ -287,8 +302,8 @@ contributions:
    instantiation time.
 
 Division uses the same table structure, but the most important part is the
-inverse solve. The operator ``a / b`` is evaluated as ``a * inv(b)``. To compute
-``y = inv(b)``, the library solves ``b * y = 1`` one coefficient at a time. For
+inverse solve. All three paths evaluate ``a / b`` as ``a * inv(b)``. To compute
+``y = inv(b)``, they solve ``b * y = 1`` one coefficient at a time. For
 ``otinum<2,2>``, the real coefficient is:
 
 .. code-block:: text
@@ -333,14 +348,133 @@ The inverse solver skips the unknown ``b00*y11`` term, accumulates the three
 known terms, and divides by ``b00``. The unrolled division path applies the same
 idea with compile-time positions in that grouped table.
 
-On the GTX 1650 run shown above, ``otinum<2,2,double>`` multiplication dropped
-from about ``7.64 ns/op`` in the naive path to ``0.58 ns/op`` with lookup tables
-and ``0.59 ns/op`` with unrolling. Division shows the larger benefit of the
-by-output and unrolled paths: about ``34.3 ns/op`` naive, ``2.00 ns/op``
-lookup, and ``0.54 ns/op`` unrolled. Function composition is more mixed for the
-runtime lookup path at this small size (slower than naive here), but the
-unrolled path still reduces the median from about ``19.9 ns/op`` to
-``5.25 ns/op``.
+Function composition is also the same computation on all three paths. Write the
+argument as ``a + h``, where ``a`` is the real coefficient and ``h`` is the
+rest. A function is then its Taylor polynomial in ``h``:
+
+.. code-block:: text
+
+   f(a + h) = f(a) + f'(a) h + f''(a)/2! h^2 + ... + f^(N)(a)/N! h^N
+
+The series stops at ``N`` because ``h^(N+1)`` is truncated away. Each power of
+``h`` costs one more truncated product, found by the path's own method. The
+benchmark's function kernel is ``exp(a) + sin(a) + log(b)``.
+
+On the GTX 1650 run shown above, ``otinum<2,2,double>`` multiplication drops
+from about ``7.98 ns/op`` on the naive path to ``0.84 ns/op`` on both table
+paths. Division drops from ``35.2 ns/op`` to ``2.29`` (lookup) and ``2.28``
+(unrolled). The function kernel drops from ``19.3 ns/op`` to ``5.18`` on the
+unrolled path, while the lookup path is slower than the naive one there
+(``32.3 ns/op``).
+
+The naive timings are the least repeatable ones on this page. Within one
+session they usually repeat to a few tenths of a percent from launch to launch.
+Between sessions they shifted by up to 5%, and between two builds whose kernels
+have identical machine code by up to 9%. The lookup, unrolled and library
+timings repeated within 2%. So read a difference of a few percent on the naive
+line as noise.
+
+The lookup and unrolled lines coincide at the small shapes and then separate
+abruptly: at ``<4,4>`` for multiplication (``18.8`` microseconds against
+``17.4 ns`` in double), at ``<3,3>`` for division, and from order 2 on for the
+function kernel. Where they coincide, the compiler has unrolled the lookup loop
+on its own, which it can do because the loop length and the table contents are
+compile-time constants. The kernel then works in registers:
+``cuobjdump --dump-resource-usage`` reports at most 160 bytes of stack for it.
+Where they separate, the lookup kernel works out of per-thread stack memory
+instead, with a stack frame of up to 10 kB, about three times the unrolled
+kernel's or more. The naive kernels use stack memory at every shape. The
+unrolled path writes the straight-line form out explicitly, so it does not
+depend on what the compiler chooses to unroll.
+
+.. _benchmarks-algorithms:
+
+Division And Function Algorithms
+--------------------------------
+
+The three paths above share one set of algorithms so that only the table path
+varies. On its default path the library itself uses different ones:
+
+* **One-pass division.** ``a / b`` solves ``b * q = a`` for the quotient
+  directly, one coefficient at a time, in the same graded order as the inverse
+  solve above. That is one solve, where ``a * inv(b)`` is a solve followed by a
+  product.
+* **Function recurrences.** Each elementary function satisfies a simple
+  differential equation (for ``y = exp(u)``, ``y' = y u'``), which fixes every
+  coefficient of the result from the lower-order ones. Solving it in graded
+  order takes a fixed number of passes (one for ``exp``), each about the cost
+  of a product, where the Taylor polynomial needs one more product per order.
+
+``bench_arithmetic_library`` is the library as it ships. The runner writes its
+rows next to the ``unrolled`` rows of the previous section, relabeled
+``reference``, into ``bench_arithmetic_algorithms.csv``. Both builds use the
+unrolled tables, so the gap between the two lines is the algorithms alone.
+
+.. image:: ../_static/benchmarks/bench_arithmetic_algorithms.png
+   :alt: Division and function algorithm benchmark plot
+   :width: 100%
+
+Multiplication is the control: both builds run the same multiplication, and
+their lines coincide. Division is faster in the library at every shape, and the
+function kernel at every shape above first order:
+
+.. code-block:: text
+
+   reference / library time (above 1 means the library is faster):
+                 division           functions
+              double   float     double   float
+     <3,1>     1.56     1.45      1.03     1.04
+     <2,2>     1.79     1.70      1.26     1.32
+     <3,2>     1.98     1.87      1.21     1.27
+     <3,3>     2.14     2.13      1.55     1.70
+     <4,3>     2.19     2.35      1.53     1.71
+     <4,4>     2.08     3.01      2.85     4.10
+
+At first order the function kernel is nearly level, because there is no
+higher-order work to save. The gain then grows with the order, since the
+recurrence replaces one product per order with a fixed number of passes.
+
+These numbers come from a kernel that reads and writes no arrays inside its
+loop, so its time is all arithmetic. A kernel that streams OTI numbers through memory
+sees the same algorithms through its own bottleneck. To measure that, the FE
+kernels of the next section were also built with
+``-DOTI_BENCHMARK_REFERENCE_ALGORITHMS=1`` and compared with the default build,
+over five launches of each:
+
+.. code-block:: text
+
+   reference / library time (above 1 means the library is faster):
+                       mass_solve      source_expression
+                     double   float     double   float
+     <3,1>           2.32    1.00      1.03    0.99
+     <4,1>           2.29    0.98      1.00    1.00
+     <8,1>           2.23    0.81      1.00    1.01
+     <16,1>          1.83    1.07      1.00    1.00
+     <3,2>           1.84    0.80      1.04    1.00
+     <3,3>           1.25    1.97      1.21    1.01
+
+``mass_solve`` does one division per node, and ``source_expression`` one
+``exp``. The other two kernels neither divide nor call a function, and they come
+out within 2% of ``1.00``, as controls should.
+
+In double the mass solve keeps the gain, ``1.25x`` to ``2.32x``. The source
+expression is level at first order and gains at ``<3,2>`` (``1.04x``) and
+``<3,3>`` (``1.21x``); its one ``exp`` shares the kernel with two products and a
+store. Its ``<3,1>`` entry is good to a few percent only: that kernel is the
+first one of every launch, and it runs while the GPU clock is still settling.
+
+In float the result is mixed. The source expression is level at every shape. The
+mass solve is level at ``<3,1>`` and ``<4,1>`` and faster at ``<16,1>``
+(``1.07x``) and ``<3,3>`` (``1.97x``), but it is slower at ``<3,2>`` (``0.80x``)
+and ``<8,1>`` (``0.81x``), although the same division is ``1.87x`` faster at
+``<3,2>`` in the table above. The alignment results below point to a reason for
+the split by precision: on this GPU the float kernels spend their time on
+memory, not on arithmetic.
+
+So the numbers in this section say what an operation costs once its operands are
+in registers. They carry over to a streaming kernel where arithmetic is the
+bottleneck, and they do not predict the float division kernels at ``<3,2>`` and
+``<8,1>``. For a kernel that matters, measure the kernel.
 
 Alignment
 ---------
@@ -484,16 +618,19 @@ storing that object can map cleanly to 128-bit operations instead of a sequence
 of smaller or potentially misaligned accesses. The same idea applies at 8 bytes
 for shapes that cannot reach a 16-byte boundary without padding.
 
-This benchmark isolates that wide-access benefit only for the scattered case. The
-contiguous-streaming case is not given its own kernel, because it is expected to
-be neutral: when adjacent threads read neighbouring OTI numbers in order, the warp
-already coalesces those accesses into wide transactions regardless of each
-object's individual alignment, as long as the array base is aligned (which Kokkos
-guarantees). It is the *scattered* gather, where each thread issues its own
-independently addressed OTI number load, that needs per-object promotion to issue as one
-128-bit transaction. The three pointwise kernels below are the benchmark's
-contiguous case and bear this out -- they stay near neutral while the gather
-carries the speedup.
+The benchmark covers both ways a kernel touches OTI numbers. In the *scattered*
+gather, each thread issues its own independently addressed OTI number loads, and
+promotion lets each of them go out as a few wide instructions instead of many
+narrow ones. The three pointwise kernels are the contiguous case: adjacent
+threads read and write neighbouring OTI numbers in order. Promotion changes their
+generated code too, because each thread stores its result (and, in the nodal
+update, loads its operands) with fewer, wider instructions. For
+``otinum<3,3,float>``, ``source_expression`` stores its result with five 128-bit
+instructions in the aligned build and twenty 32-bit instructions in the natural
+build, and those stores are the only memory instructions that differ between the
+two. Whether fewer memory instructions make a kernel faster depends on how much
+of its time goes to memory, and the results below differ by precision for that
+reason.
 
 There is no padding step in this rule. Near-miss sizes are not rounded up to the
 next alignment boundary. That matters for arrays of structs: padding every OTI
@@ -544,30 +681,49 @@ the shapes promoted to a full 16-byte boundary (the ``float`` ``<3,1>`` and
 .. code-block:: text
 
    stencil_gather, natural -> aligned ns_per_node (lower is better):
-     <3,1> double   7.30 ->  6.23  (1.17x)    float   3.70 ->  1.46  (2.53x)
-     <3,2> double  16.89 -> 15.53  (1.09x)    float   7.70 ->  4.81  (1.60x)
-     <3,3> double  83.34 -> 40.90  (2.04x)    float  27.72 ->  9.72  (2.85x)
+     <3,1> double   6.46 ->  5.44  (1.19x)    float   3.26 ->  1.14  (2.85x)
+     <3,2> double  14.90 -> 13.45  (1.11x)    float   7.00 ->  4.15  (1.69x)
+     <3,3> double  88.89 -> 35.50  (2.50x)    float  25.84 ->  8.46  (3.06x)
 
 This is exactly where alignment should help: each thread issues many scattered
 neighbor OTI-number loads, so promoting the OTI number to a 16-byte boundary lets the backend
-coalesce them into wide 128-bit transactions. The pointwise kernels move far
-less memory per node and stay correspondingly closer to neutral. The nodal
-update picks up a more modest gather-like benefit at the largest OTI number
-(``operator_chain_update`` at ``<3,3>`` is ``1.19x`` for double and ``1.98x``
-for float), while ``source_expression`` and ``mass_solve`` stay within noise of
-``1.00x`` except at the largest OTI numbers. As predicted by the shape table, the ``<4,1>``,
-``<8,1>``, and ``<16,1>`` control shapes show only sub-pattern jitter, because
-natural and aligned compile to identical layout there.
+issue them as wide 128-bit loads.
+
+The pointwise kernels move far less memory per node, and their result depends on
+the precision:
+
+.. code-block:: text
+
+   pointwise kernels, natural / aligned time (above 1 means aligned is faster):
+                                <3,1>            <3,2>            <3,3>
+                            double  float    double  float    double  float
+     source_expression       1.01   0.96      1.01   2.10      1.01   3.90
+     operator_chain_update   0.99   1.01      1.19   1.07      1.62   1.79
+     mass_solve              1.06   1.01      1.08   1.23      1.08   1.65
+
+At ``<3,1>`` all three stay within about 6% of neutral. At orders 2 and 3 the float
+kernels gain from the wider stores, up to ``3.90x`` for ``source_expression`` at
+``<3,3>``. In double, ``source_expression`` and ``mass_solve`` stay within about 8%
+of neutral, and only the nodal update, which also loads three OTI numbers per node,
+gains more (``1.19x`` and ``1.62x``). That split is consistent with what bounds
+each kernel on this GPU: its double-precision arithmetic is far slower than its
+single-precision arithmetic (the multiplication in the arithmetic benchmark above
+takes 35 to 37 times longer in double), so the double kernels spend their time
+on arithmetic and the float kernels on memory. As predicted by the shape table,
+the ``<4,1>``, ``<8,1>``, and ``<16,1>`` control shapes stay within 2% of
+``1.00x`` in every kernel, because natural and aligned compile to identical
+layout there.
 
 Read each kernel on its own rather than collapsing the plot into a single
 number. This benchmark is the generated-code and coalescing diagnostic for the
 conditional alignment rule: it isolates *where* per-object alignment changes the
 issued memory transactions, not what any particular end-to-end solve will gain.
 The scattered stencil gather is the memory-bound part of an explicit FE step, so
-an application built from these kernels picks up the alignment benefit in
-proportion to how much of its runtime is that gather -- which is why the float
-``<3,1>`` gather at ``2.53x`` matters far more than the near-neutral pointwise
-kernels. It is not a replacement for measuring the full solve.
+a first-order application built from these kernels picks up the alignment
+benefit in proportion to how much of its runtime is that gather -- which is why
+the float ``<3,1>`` gather at ``2.85x`` matters far more than the pointwise
+kernels, which are near neutral at that shape. It is not a replacement for
+measuring the full solve.
 
 To inspect the register-pressure side directly, build the CUDA targets and run:
 
@@ -675,15 +831,21 @@ Reading The Plots Together
 --------------------------
 
 The arithmetic plot is the main naive-versus-optimized story: lookup tables
-remove repeated multi-index reconstruction, and unrolled folds remove the
-runtime table walk where the algebra is large enough for that overhead to
-matter.
+remove repeated multi-index reconstruction, and unrolled folds keep the kernel
+in registers at the shapes where the compiler no longer unrolls the table loop
+on its own.
+
+The algorithm plot holds the tables fixed and changes the algorithm. In
+registers, one-pass division and the function recurrences save up to a further
+``3x`` and ``4x``. Streaming kernels keep that gain where arithmetic is the
+bottleneck and not where memory is.
 
 The alignment plot is read kernel by kernel, not as one number: the conditional
-alignment rule pays off where a kernel issues scattered OTI number loads -- the
-matrix-free operator apply, largest for big OTI numbers and shapes promoted to a full
-16-byte boundary -- while the pointwise source, update, and mass-solve kernels
-stay near neutral.
+alignment rule pays off most consistently where a kernel issues scattered OTI
+number loads -- the matrix-free operator apply, largest for big OTI numbers and
+shapes promoted to a full 16-byte boundary. The pointwise source, update, and
+mass-solve kernels stay near neutral at first order and in double, and gain in
+float at orders 2 and 3, where their wider stores matter.
 
 The layout plot explains why SoA is not automatically faster. Coefficient-major
 storage can improve coalescing for streaming larger coefficient arrays, while
@@ -694,10 +856,10 @@ The fused-operation plot measures expression shape rather than algebra table
 construction. ``fma_into`` is most relevant to repeated multiply-accumulate
 kernels, while ``axpy`` measures essentially neutral.
 
-Read together, the four plots split by kernel regime rather than competing. OTI-number
+Read together, the plots split by kernel regime rather than competing. OTI-number
 size and access pattern decide which lever even applies. For large, memory-bound
-OTI numbers the gains come from the memory optimizations -- alignment on scattered
-gathers and the AoS/SoA layout choice on streaming -- with arithmetic unrolling
+OTI numbers the gains come from the memory optimizations -- alignment, most of all
+on scattered gathers, and the AoS/SoA layout choice on streaming -- with arithmetic unrolling
 amortizing the larger product table. For small, compute-bound OTI numbers the memory
 path is already efficient (small OTI numbers are aligned and coalesce well), so the
 remaining lever is removing arithmetic temporaries with ``fma_into`` -- which is
@@ -759,8 +921,8 @@ re-running it.
    ./build-cuda/benchmarks/bench_fused --nodes 16384 --shapes 1,1 5,1 10,1 20,1 > /tmp/fused.csv
    python3 benchmarks/plot_benchmark.py /tmp/fused.csv --x M
 
-``arithmetic`` (three paths) and ``alignment`` (two alignment rules) are several
-binaries, one per variant. Append them into one CSV with ``>>`` -- the plotter
+``arithmetic`` (three paths and the library) and ``alignment`` (two alignment
+rules) are several binaries, one per variant. Append them into one CSV with ``>>`` -- the plotter
 skips the repeated header lines -- then plot it the same way:
 
 .. code-block:: console
@@ -769,6 +931,9 @@ skips the repeated header lines -- then plot it the same way:
    ./build-cuda/benchmarks/bench_arithmetic_lookup   --nodes 16384 --shapes 1,1 5,1 10,1 20,1 >> /tmp/arith.csv
    ./build-cuda/benchmarks/bench_arithmetic_unrolled --nodes 16384 --shapes 1,1 5,1 10,1 20,1 >> /tmp/arith.csv
    python3 benchmarks/plot_benchmark.py /tmp/arith.csv --x M
+
+Append the output of ``bench_arithmetic_library`` as well to draw the library as
+a fourth line.
 
 .. code-block:: console
 
@@ -781,8 +946,10 @@ Run the whole suite at once
 
 ``run_benchmarks.py`` forwards the same ``--shapes``, ``--nodes``, and
 ``--repetitions`` flags to every binary, writes one ``bench_<name>.csv`` per
-benchmark into ``benchmarks/results/``, and handles the multi-binary
-concatenation for you:
+benchmark into ``benchmarks/results/`` (two for arithmetic:
+``bench_arithmetic.csv`` with the three paths, and
+``bench_arithmetic_algorithms.csv`` with ``reference`` and ``library``), and
+handles the multi-binary concatenation for you:
 
 .. code-block:: console
 

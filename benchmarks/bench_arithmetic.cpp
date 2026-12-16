@@ -3,12 +3,16 @@
 //
 // The arithmetic implementation is a compile-time switch over the whole otinum
 // (OTI_BENCHMARK_ARITHMETIC_PATH): 0 = naive nested-loop multi-index rank
-// rebuild, 1 = runtime product-table walk, 2 = compile-time-unrolled fold. Build
-// this source once per path (the CMake makes bench_arithmetic_{naive,lookup,
-// unrolled}); the runner concatenates their rows. Each thread runs many ops in
+// rebuild, 1 = runtime product-table walk, 2 = compile-time-unrolled fold. The
+// naive, lookup and unrolled builds all use the reference algorithms (division
+// as a * inv(b), functions by Taylor composition; OTI_BENCHMARK_REFERENCE_
+// ALGORITHMS=1 for the unrolled one), so they differ only in the table path.
+// The library build is the default library: unrolled, with one-pass division
+// and recurrences. The CMake makes bench_arithmetic_{naive,lookup,unrolled,
+// library}; the runner concatenates their rows. Each thread runs many ops in
 // registers, so the reported ns/op reflects the arithmetic itself, not memory.
 //
-// metric = ns_per_op (lower is better). variant comes from the build's path.
+// metric = ns_per_op (lower is better). variant comes from the build's switches.
 //
 // Requires OTI_ENABLE_KOKKOS.
 
@@ -30,8 +34,10 @@
 #define BENCH_VARIANT "naive"
 #elif OTI_BENCHMARK_ARITHMETIC_PATH == 1
 #define BENCH_VARIANT "lookup"
-#else
+#elif OTI_BENCHMARK_REFERENCE_ALGORITHMS
 #define BENCH_VARIANT "unrolled"
+#else
+#define BENCH_VARIANT "library"
 #endif
 
 namespace {
@@ -61,7 +67,16 @@ measurement run_once(int n_elem, int reps)
         b[0] = static_cast<Coeff>(2.0) + static_cast<Coeff>(1e-6) * i;
         T acc{};
         for (int r = 0; r < reps; ++r) {
-            a[0] += static_cast<Coeff>(1e-9);  // perturb to defeat hoisting/CSE
+            // Perturb every coefficient of both operands, so no part of the
+            // work is loop-invariant. With b fixed the compiler hoists inv(b)
+            // out of a * inv(b); with only the real parts perturbed it hoists
+            // the powers of the nilpotent part out of a Taylor composition
+            // (found 2026-12-04 on a GTX 1650). This adds 2 * ncoeffs
+            // additions per operation, the same in every build.
+            for (int k = 0; k < T::ncoeffs; ++k) {
+                a[k] += static_cast<Coeff>(1e-9);
+                b[k] += static_cast<Coeff>(1e-9);
+            }
             if constexpr (op == MUL) {
                 acc += a * b;
             } else if constexpr (op == DIV) {

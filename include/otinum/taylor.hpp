@@ -154,6 +154,15 @@ template <int M, int N, class Coeff>
 OTI_FUNCTION otinum<M, N, Coeff> apply_scalar(array<Coeff, N + 1> const& t,
                                               otinum<M, N, Coeff> const& value) noexcept
 {
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2
+    // Default path: the shared table-driven composition
+    // (detail/table_algorithms.hpp), with the same singular-point contract as
+    // below. It builds h^k only from terms whose factors can be nonzero (h^(k-1)
+    // vanishes below order k-1 and h has no real part), so the known-zero
+    // products the power chain below still multiplies are dropped at compile
+    // time. The benchmark-only naive/lookup paths keep the original chain.
+    return table_apply_scalar(t, value);
+#else
     // The truncated Taylor OTI number is valid only where the function is analytic. If
     // any scalar coefficient is non-finite, the expansion point is singular: an
     // undefined value (log(-1)), a pole (log(0)), or a vertical tangent (sqrt(0),
@@ -191,6 +200,7 @@ OTI_FUNCTION otinum<M, N, Coeff> apply_scalar(array<Coeff, N + 1> const& t,
         }
     }
     return out;
+#endif
 }
 
 // Coefficients are f^(k)(x) / k!, ready for apply_scalar().
@@ -346,7 +356,7 @@ OTI_FUNCTION array<Coeff, N + 1> asin_coeffs(Coeff x) noexcept
     out[0] = oti_asin(x);
     if constexpr (N > 0) {
         Coeff const p = Coeff(-0.5);
-        Coeff const s0 = Coeff(1) - x * x;
+        Coeff const s0 = (Coeff(1) - x) * (Coeff(1) + x); // no cancellation near +-1
         Coeff const s1 = Coeff(-2) * x;
         Coeff const s2 = Coeff(-1);
         array<Coeff, N + 1> w{};
@@ -425,7 +435,7 @@ OTI_FUNCTION array<Coeff, N + 1> acosh_coeffs(Coeff x) noexcept
     out[0] = oti_acosh(x);
     if constexpr (N > 0) {
         Coeff const p = Coeff(-0.5);
-        Coeff const s0 = x * x - Coeff(1);
+        Coeff const s0 = (x - Coeff(1)) * (x + Coeff(1)); // no cancellation near 1
         Coeff const s1 = Coeff(2) * x;
         Coeff const s2 = Coeff(1);
         array<Coeff, N + 1> w{};
@@ -458,7 +468,7 @@ OTI_FUNCTION array<Coeff, N + 1> atanh_coeffs(Coeff x) noexcept
     array<Coeff, N + 1> out{};
     out[0] = oti_atanh(x);
     if constexpr (N > 0) {
-        Coeff const d0 = Coeff(1) - x * x;
+        Coeff const d0 = (Coeff(1) - x) * (Coeff(1) + x); // no cancellation near +-1
         Coeff const d1 = Coeff(-2) * x;
         Coeff const d2 = Coeff(-1);
         array<Coeff, N + 1> g{};
@@ -486,11 +496,11 @@ OTI_FUNCTION array<Coeff, N + 1> atanh_coeffs(Coeff x) noexcept
 template <int N, class Coeff>
 OTI_FUNCTION array<Coeff, N + 1> erf_coeffs(Coeff x) noexcept
 {
-    // 2 / sqrt(pi), the erf normalization.
-    Coeff const two_over_sqrt_pi = static_cast<Coeff>(1.12837916709551257390);
     array<Coeff, N + 1> out{};
     out[0] = oti_erf(x);
     if constexpr (N > 0) {
+        // 2 / sqrt(pi), the erf normalization.
+        Coeff const two_over_sqrt_pi = static_cast<Coeff>(1.12837916709551257390);
         array<Coeff, N> g{};
         g[0] = oti_exp(-x * x);
         for (int k = 1; k <= N - 1; ++k) {
@@ -521,6 +531,582 @@ OTI_FUNCTION array<Coeff, N + 1> erfc_coeffs(Coeff x) noexcept
         out[static_cast<std::size_t>(k)] = -out[static_cast<std::size_t>(k)];
     }
     return out;
+}
+
+// The generators below serve the reference algorithms only (the naive and
+// lookup paths), for functions whose library algorithm is a recurrence. Each
+// takes its real part from the scalar <cmath> call, as the recurrence does.
+
+// sqrt: x^(1/2) with the real part from std::sqrt (pow(x, 0.5) is not always
+// bit-identical to it). Non-finite at x <= 0 and for non-finite x.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> sqrt_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out = pow_coeffs<N, Coeff>(x, Coeff(0.5));
+    out[0] = oti_sqrt(x);
+    return out;
+}
+
+// The derivatives of sinh alternate sinh, cosh; those of cosh alternate cosh,
+// sinh. Each is computed directly, so nothing cancels near 0, unlike
+// (exp(x) - exp(-x)) / 2.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> sinh_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const s = oti_sinh(x);
+    Coeff const c = oti_cosh(x);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            (k % 2 == 0 ? s : c) / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> cosh_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const s = oti_sinh(x);
+    Coeff const c = oti_cosh(x);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            (k % 2 == 0 ? c : s) / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
+// tan and tanh from the Riccati equation t' = q, q = 1 + kappa t^2 (kappa = +1
+// for tan, -1 for tanh), in Taylor coefficients:
+//   t[k + 1] = q[k] / (k + 1),   q[k] = kappa sum_{j=0..k} t[j] t[k - j] (k >= 1),
+// with q[0] given: 1 + tan^2 x, or sech^2 x computed directly for tanh (1 - t0^2
+// would cancel for large |x|).
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> riccati_coeffs(Coeff t0, Coeff q0, Coeff kappa) noexcept
+{
+    array<Coeff, N + 1> t{};
+    t[0] = t0;
+    if constexpr (N > 0) {
+        array<Coeff, N> q{};
+        q[0] = q0;
+        for (int k = 0; k < N; ++k) {
+            if (k >= 1) {
+                Coeff acc = Coeff(0);
+                for (int j = 0; j <= k; ++j) {
+                    acc += t[static_cast<std::size_t>(j)] * t[static_cast<std::size_t>(k - j)];
+                }
+                q[static_cast<std::size_t>(k)] = kappa * acc;
+            }
+            t[static_cast<std::size_t>(k + 1)] =
+                q[static_cast<std::size_t>(k)] / static_cast<Coeff>(k + 1);
+        }
+    } else {
+        (void)q0;
+        (void)kappa;
+    }
+    return t;
+}
+
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> tan_coeffs(Coeff x) noexcept
+{
+    Coeff const t0 = oti_tan(x);
+    return riccati_coeffs<N, Coeff>(t0, Coeff(1) + t0 * t0, Coeff(1));
+}
+
+// Once cosh overflows, sech^2 is 0 and so is every derivative.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> tanh_coeffs(Coeff x) noexcept
+{
+    Coeff const sech = Coeff(1) / oti_cosh(x);
+    return riccati_coeffs<N, Coeff>(oti_tanh(x), sech * sech, Coeff(-1));
+}
+
+// exp2: the k-th coefficient is exp2(x) (ln 2)^k / k!.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> exp2_coeffs(Coeff x) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    Coeff const y0 = oti_exp2(x);
+    Coeff const ln2 = static_cast<Coeff>(0.69314718055994530942);
+    Coeff power = Coeff(1);
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] =
+            y0 * power / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+        power *= ln2;
+    }
+    return out;
+}
+
+// log in base b: log's derivative coefficients scaled by s = 1 / ln b, with the
+// real part y0 from the scalar log2 / log10.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> log_base_coeffs(Coeff x, Coeff y0, Coeff s) noexcept
+{
+    array<Coeff, N + 1> out = log_coeffs<N, Coeff>(x);
+    out[0] = y0;
+    for (int k = 1; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] *= s;
+    }
+    return out;
+}
+
+// exp's coefficients seeded with a given value y0 = exp(x0): y0 / k!. Composed
+// with y log x, this gives x^y with std::pow's real part, and derivatives
+// scaled by that same accurate value.
+template <int N, class Coeff>
+OTI_FUNCTION array<Coeff, N + 1> seeded_exp_coeffs(Coeff y0) noexcept
+{
+    array<Coeff, N + 1> out{};
+    auto const facts = factorials<N>();
+    for (int k = 0; k <= N; ++k) {
+        out[static_cast<std::size_t>(k)] = y0 / static_cast<Coeff>(facts[static_cast<std::size_t>(k)]);
+    }
+    return out;
+}
+
+// ---- recurrence front-ends ----------------------------------------------------
+//
+// Generic over any OTI-like type with a table_type (otinum and diagnum). On the
+// regular domain each runs the one-pass ODE recurrence from
+// detail/table_algorithms.hpp. Off it, the result the power chain would give is
+// written directly: there the chain's scalar coefficients are non-finite, so
+// apply_scalar's contract yields "scalar value, NaN derivatives". Not
+// instantiating the chain as a fallback matters for compile time: a function
+// that carried both the recurrence and a chain compiled about 2x slower than
+// master. Real parts use the same scalar calls as the coefficient generators,
+// so they are bit-identical to the chain's.
+
+template <class T>
+OTI_FUNCTION T singular_result(typename T::coeff_type real) noexcept
+{
+    coeff_array<T> out; // every slot is written below
+    out[0] = real;
+    for (int i = 1; i < T::ncoeffs; ++i) {
+        out[static_cast<std::size_t>(i)] = static_cast<typename T::coeff_type>(NAN);
+    }
+    return T::from_coeffs(out);
+}
+
+// Taylor composition for the reference algorithms, with the library's domain
+// rule: a non-finite input gives the scalar value with NaN derivatives. (Off
+// the open domain the coefficients are non-finite, and apply_scalar's own
+// contract gives the same result. A non-finite input can still have finite
+// coefficients, such as atan at inf, where apply_scalar alone would give zero
+// derivatives.)
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> apply_scalar_reference(array<Coeff, N + 1> const& t,
+                                                        otinum<M, N, Coeff> const& value) noexcept
+{
+    if (!oti_isfinite(value.real())) {
+        return singular_result<otinum<M, N, Coeff>>(t[0]);
+    }
+    return apply_scalar(t, value);
+}
+
+// The Euler operator E (each coefficient times its total order) and its inverse
+// on the nilpotent part, for the reference algorithms (runtime loops).
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_euler(otinum<M, N, Coeff> v) noexcept
+{
+    v[0] = Coeff(0);
+    for (int i = 1; i < otinum<M, N, Coeff>::ncoeffs; ++i) {
+        v[i] *= static_cast<Coeff>(tables<M, N>::order_of_value(i));
+    }
+    return v;
+}
+
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_inverse_euler(otinum<M, N, Coeff> v) noexcept
+{
+    v[0] = Coeff(0);
+    for (int i = 1; i < otinum<M, N, Coeff>::ncoeffs; ++i) {
+        v[i] /= static_cast<Coeff>(tables<M, N>::order_of_value(i));
+    }
+    return v;
+}
+
+// hypot for the reference algorithms: r E(r) = q, with q = x E(x) + y E(y)
+// [+ z E(z)] and r0 the scalar hypot (finite, > 0), solved with whole-number
+// operations. With r = r0 + rho, rho = E^-1((q - rho E(rho)) / r0). The
+// order-k part of rho E(rho) reads rho below order k only, so each pass fixes
+// one more order and N passes are exact. Like table_hypot_recurrence, it never
+// squares r0, so every finite magnitude works.
+template <int M, int N, class Coeff>
+OTI_FUNCTION otinum<M, N, Coeff> reference_hypot(otinum<M, N, Coeff> const& q, Coeff r0) noexcept
+{
+    Coeff const inv_r0 = Coeff(1) / r0;
+    otinum<M, N, Coeff> rho = reference_inverse_euler(q * inv_r0); // exact at order 1
+    for (int pass = 2; pass <= N; ++pass) {
+        rho = reference_inverse_euler((q - rho * reference_euler(rho)) * inv_r0);
+    }
+    rho[0] = r0;
+    return rho;
+}
+
+// Singular on overflow and for a non-finite input: exp(-inf) is 0 with NaN
+// derivatives, like every elementary function at a non-finite input (decided
+// 2026-12-01; the chain gave zero derivatives there). A large finite negative
+// input still underflows to 0 with exactly zero derivatives.
+template <class T>
+OTI_FUNCTION T recur_exp(T const& value) noexcept
+{
+    auto const y0 = oti_exp(value[0]);
+    if (!oti_isfinite(value[0]) || !oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_exp_recurrence(value, y0);
+}
+
+// log_coeffs is non-finite exactly when u0 is not in (0, inf): NaN for u0 < 0,
+// a pole at 0, an infinite value at +inf.
+template <class T>
+OTI_FUNCTION T recur_log(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_log(u0);
+    if (!(u0 > Coeff(0)) || !oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_log_recurrence(value, y0);
+}
+
+// Scalar exponent.
+//  - Non-negative integer p: repeated squaring, exact algebra. Derivatives
+//    above order p stay exactly polynomial (the recurrence would leave
+//    cancellation residue growing like 1/u0 per order: measured 2.4e-11
+//    relative for pow(x, 3) at order 8, u0 = 1e-3), and pow(x, 2) is one product.
+//  - p == 0: exactly 1 with zero derivatives for every base, inf and NaN
+//    included (a constant function).
+//  - Non-finite base: singular, like every elementary function.
+//  - Zero base: decided from the chain's scalar coefficients, which there are
+//    each either non-finite or exactly zero.
+//  - Non-finite value (negative base with non-integer p, overflow): singular.
+template <class T>
+OTI_FUNCTION T recur_pow(T const& value, typename T::coeff_type p) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    if (p >= Coeff(0) && p <= Coeff(1 << 30) &&
+        p == static_cast<Coeff>(static_cast<long>(p))) {
+        Coeff const y0 = oti_pow(u0, p);
+        if (p == Coeff(0)) {
+            return T(y0); // pow(u, 0) == 1 exactly, derivatives 0, even for inf/NaN
+        }
+        if (!oti_isfinite(u0) || !oti_isfinite(y0)) {
+            return singular_result<T>(y0);
+        }
+        long e = static_cast<long>(p);
+        T result(Coeff(1));
+        T base = value;
+        while (e > 0) {
+            if (e & 1L) {
+                result = result * base;
+            }
+            e >>= 1;
+            if (e > 0) {
+                base = base * base;
+            }
+        }
+        result[0] = y0; // the real part matches the double computation pow(u0, p) bit for bit
+        return result;
+    }
+    if (!oti_isfinite(u0)) {
+        return singular_result<T>(oti_pow(u0, p));
+    }
+    if (u0 == Coeff(0)) {
+        // Zero base: decide from the chain's own scalar coefficients (scalar
+        // work only, no chain). There the nonzero part h only multiplies
+        // coefficients that are either non-finite (singular result) or exactly
+        // zero (all derivatives vanish).
+        auto const t = pow_coeffs<T::order>(u0, p);
+        for (int k = 0; k <= T::order; ++k) {
+            if (!oti_isfinite(t[static_cast<std::size_t>(k)])) {
+                return singular_result<T>(t[0]);
+            }
+        }
+        return T(t[0]);
+    }
+    Coeff const y0 = oti_pow(u0, p);
+    if (!oti_isfinite(y0)) {
+        return singular_result<T>(y0); // negative base with non-integer p, or overflow
+    }
+    return table_pow_recurrence(value, p, y0);
+}
+
+// Real cube root: y^3 = u gives u E(y) = (1/3) y E(u), valid for u0 < 0 too.
+// cbrt_coeffs is non-finite at u0 == 0 (vertical tangent) and for non-finite u0.
+template <class T>
+OTI_FUNCTION T recur_cbrt(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_cbrt(u0);
+    if (u0 == Coeff(0) || !oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_pow_recurrence(value, Coeff(1) / Coeff(3), y0);
+}
+
+// sin_coeffs/cos_coeffs are non-finite exactly when u0 is.
+template <class T>
+OTI_FUNCTION void recur_sincos(T const& value, T& sin_out, T& cos_out) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const s0 = oti_sin(u0);
+    Coeff const c0 = oti_cos(u0);
+    if (!oti_isfinite(u0)) {
+        sin_out = singular_result<T>(s0);
+        cos_out = singular_result<T>(c0);
+        return;
+    }
+    table_sincos_recurrence(value, s0, c0, sin_out, cos_out, Coeff(-1));
+}
+
+// ---- real part from <cmath>, derivatives from a recurrence ----------------------
+//
+// Every function below takes its real part from the matching scalar call, so a
+// double -> otinum swap reproduces the double result bit for bit, and gets its
+// derivatives from a one-pass recurrence seeded with that same value (cost about
+// two products at any order; sqrt about one). They replace compositions such as
+// sin/cos or (exp(x) - exp(-x)) / 2, which were slower and lost accuracy (sinh
+// near 0 cancelled to a relative error of 3e-5 at x = 1e-12).
+//
+// Domain rule (every elementary function, decided 2026-12-01): off the open
+// domain, and for a non-finite input, the result is the scalar value with NaN
+// derivatives (the singular-point contract). The one exception is pow(x, 0),
+// which is the constant 1.
+
+// sqrt from y^2 = u (one sum per output, half the pow(x, 0.5) recurrence).
+// Singular at u0 <= 0 (vertical tangent at 0) and for non-finite u0.
+template <class T>
+OTI_FUNCTION T recur_sqrt(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_sqrt(u0);
+    if (!(u0 > Coeff(0)) || !oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_sqrt_recurrence(value, y0);
+}
+
+// sinh and cosh together: the sin/cos pair with E(c) = +s E(u).
+template <class T>
+OTI_FUNCTION void recur_sinhcosh(T const& value, T& sinh_out, T& cosh_out) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const s0 = oti_sinh(u0);
+    Coeff const c0 = oti_cosh(u0);
+    if (!oti_isfinite(c0)) { // non-finite u0, or overflow (|u0| > ~710.5)
+        sinh_out = singular_result<T>(s0);
+        cosh_out = singular_result<T>(c0);
+        return;
+    }
+    table_sincos_recurrence(value, s0, c0, sinh_out, cosh_out, Coeff(1));
+}
+
+// tan: t' = 1 + t^2.
+template <class T>
+OTI_FUNCTION T recur_tan(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const t0 = oti_tan(value[0]);
+    if (!oti_isfinite(t0)) {
+        return singular_result<T>(t0);
+    }
+    return table_riccati_recurrence(value, t0, Coeff(1) + t0 * t0, Coeff(1));
+}
+
+// tanh: t' = 1 - t^2, seeded with sech^2 computed directly, so the derivatives
+// keep their relative accuracy for large |u0| (1 - t0^2 would cancel). Once
+// cosh overflows, sech^2 is 0 and so is every derivative, as the true values
+// underflow anyway.
+template <class T>
+OTI_FUNCTION T recur_tanh(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const t0 = oti_tanh(u0);
+    if (!oti_isfinite(u0)) {
+        return singular_result<T>(t0);
+    }
+    Coeff const sech = Coeff(1) / oti_cosh(u0);
+    return table_riccati_recurrence(value, t0, sech * sech, Coeff(-1));
+}
+
+// exp2: the exp recurrence on E(u) ln 2, seeded with exp2(u0), gives exp2's
+// derivatives, and the real part comes from exp2 alone (exp(u0 ln 2) was off by
+// up to 700 ulp at large u0).
+template <class T>
+OTI_FUNCTION T recur_exp2(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const y0 = oti_exp2(value[0]);
+    if (!oti_isfinite(value[0]) || !oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_exp_recurrence(value, y0, static_cast<Coeff>(0.69314718055994530942));
+}
+
+// log in base b: the log recurrence with E(u) scaled by 1 / ln b inside the
+// solve, and the real part from the scalar log2 / log10. (Scaling the result
+// afterwards cost up to 2.8x at order 1 on CPU: GCC then stopped inlining.)
+template <class T>
+OTI_FUNCTION T recur_log_scaled(T const& value, typename T::coeff_type y0,
+                                typename T::coeff_type inv_ln_base) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    if (!(u0 > Coeff(0)) || !oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_log_recurrence(value, y0, inv_ln_base);
+}
+
+template <class T>
+OTI_FUNCTION T recur_log2(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    return recur_log_scaled(value, oti_log2(value[0]),
+                            static_cast<Coeff>(1.44269504088896340736)); // 1 / ln 2
+}
+
+template <class T>
+OTI_FUNCTION T recur_log10(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    return recur_log_scaled(value, oti_log10(value[0]),
+                            static_cast<Coeff>(0.43429448190325182765)); // 1 / ln 10
+}
+
+// x^y with an OTI exponent: d(x^y) = x^y d(y log x), so the exp recurrence runs
+// on y * log(x) seeded with pow(x0, y0). The real part is std::pow's even where
+// the derivatives are undefined (x0 <= 0: log is singular, so they are NaN).
+template <class T>
+OTI_FUNCTION T recur_pow_oti(T const& base, T const& exponent) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const y0 = oti_pow(base[0], exponent[0]);
+    if (!oti_isfinite(base[0]) || !oti_isfinite(exponent[0]) || !oti_isfinite(y0)) {
+        return singular_result<T>(y0);
+    }
+    return table_exp_recurrence(exponent * recur_log(base), y0);
+}
+
+template <class T>
+OTI_FUNCTION T recur_atan(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_atan(u0);
+    if (!oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_atan_recurrence(value, y0, Coeff(1) + u0 * u0, Coeff(1));
+}
+
+// Domain |u0| < 1 (poles at +-1).
+template <class T>
+OTI_FUNCTION T recur_atanh(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_atanh(u0);
+    if (!(u0 > Coeff(-1) && u0 < Coeff(1))) {
+        return singular_result<T>(y0);
+    }
+    return table_atan_recurrence(value, y0, (Coeff(1) - u0) * (Coeff(1) + u0), Coeff(-1));
+}
+
+// Domain |u0| < 1 (vertical tangents at +-1). The companion cos(asin u0) is
+// sqrt((1 - u0)(1 + u0)), which stays accurate near +-1.
+template <class T>
+OTI_FUNCTION T recur_asin(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_asin(u0);
+    if (!(u0 > Coeff(-1) && u0 < Coeff(1))) {
+        return singular_result<T>(y0);
+    }
+    return table_arc_recurrence(value, y0, oti_sqrt((Coeff(1) - u0) * (Coeff(1) + u0)),
+                                Coeff(1), Coeff(-1));
+}
+
+template <class T>
+OTI_FUNCTION T recur_acos(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_acos(u0);
+    if (!(u0 > Coeff(-1) && u0 < Coeff(1))) {
+        return singular_result<T>(y0);
+    }
+    return table_arc_recurrence(value, y0, oti_sqrt((Coeff(1) - u0) * (Coeff(1) + u0)),
+                                Coeff(-1), Coeff(1));
+}
+
+// Companion cosh(asinh u0) = hypot(1, u0), which does not overflow.
+template <class T>
+OTI_FUNCTION T recur_asinh(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_asinh(u0);
+    if (!oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_arc_recurrence(value, y0, oti_hypot(Coeff(1), u0), Coeff(1), Coeff(1));
+}
+
+// Domain u0 > 1 (vertical tangent at 1). Companion sinh(acosh u0) =
+// sqrt(u0 - 1) sqrt(u0 + 1): accurate near 1, no overflow for large u0.
+template <class T>
+OTI_FUNCTION T recur_acosh(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    Coeff const y0 = oti_acosh(u0);
+    if (!(u0 > Coeff(1)) || !oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    return table_arc_recurrence(value, y0, oti_sqrt(u0 - Coeff(1)) * oti_sqrt(u0 + Coeff(1)),
+                                Coeff(1), Coeff(1));
+}
+
+// erf (sign = +1) and erfc (sign = -1, real part from the dedicated erfc).
+template <class T>
+OTI_FUNCTION T recur_erf_signed(T const& value, typename T::coeff_type y0,
+                                typename T::coeff_type sign) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    Coeff const u0 = value[0];
+    if (!oti_isfinite(u0)) {
+        return singular_result<T>(y0);
+    }
+    Coeff const two_over_sqrt_pi = static_cast<Coeff>(1.12837916709551257390);
+    return table_erf_recurrence(value, y0, sign * two_over_sqrt_pi * oti_exp(-u0 * u0));
+}
+
+template <class T>
+OTI_FUNCTION T recur_erf(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    return recur_erf_signed(value, oti_erf(value[0]), Coeff(1));
+}
+
+template <class T>
+OTI_FUNCTION T recur_erfc(T const& value) noexcept
+{
+    using Coeff = typename T::coeff_type;
+    return recur_erf_signed(value, oti_erfc(value[0]), Coeff(-1));
 }
 
 } // namespace oti::detail

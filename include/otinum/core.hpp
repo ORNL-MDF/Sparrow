@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "otinum/detail/multi_index.hpp"
+#include "otinum/detail/table_algorithms.hpp"
 #include "otinum/profile.hpp"
 
 #ifndef OTI_BENCHMARK_ARITHMETIC_PATH
@@ -25,6 +26,24 @@
 
 #if OTI_BENCHMARK_ARITHMETIC_PATH < 0 || OTI_BENCHMARK_ARITHMETIC_PATH > 2
 #error "OTI_BENCHMARK_ARITHMETIC_PATH must be 0 (no table), 1 (runtime table), or 2 (unrolled)"
+#endif
+
+// Benchmark-only, like the path switch above. The library divides in one pass
+// and computes elementary functions with recurrences; the naive and lookup
+// paths use the reference algorithms instead (a / b as a * inv(b), functions
+// by Taylor composition). Setting this to 1 makes the unrolled path use the
+// reference algorithms too, so bench_arithmetic compares the three paths with
+// the same algorithms, and bench_arithmetic_library isolates the algorithms.
+#ifndef OTI_BENCHMARK_REFERENCE_ALGORITHMS
+#define OTI_BENCHMARK_REFERENCE_ALGORITHMS 0
+#endif
+
+// 1 where the library's own algorithms run: the unrolled path, unless the
+// reference switch is set.
+#if OTI_BENCHMARK_ARITHMETIC_PATH == 2 && !OTI_BENCHMARK_REFERENCE_ALGORITHMS
+#define OTI_DETAIL_LIBRARY_ALGORITHMS 1
+#else
+#define OTI_DETAIL_LIBRARY_ALGORITHMS 0
 #endif
 
 namespace oti {
@@ -586,8 +605,14 @@ OTI_CONSTEXPR_FUNCTION void otinum_mul_into(otinum<M, N, Coeff>& out,
         out[term.out] += lhs[term.lhs] * rhs[term.rhs];
     }
 #else
-    ((out[tb::product_terms[P].out] +=
-          lhs[tb::product_terms[P].lhs] * rhs[tb::product_terms[P].rhs]),
+    // Term indices as compile-time constants (term_flat, see
+    // detail/table_algorithms.hpp) and raw coefficient pointers: no
+    // overloaded operator[] per term, which made overload resolution a leading
+    // compile cost. Same literal offsets, device-clean.
+    Coeff* po = &out[0];
+    Coeff const* pl = lhs.data().data();
+    Coeff const* pr = rhs.data().data();
+    ((po[term_flat<tb, int(P)>::out] += pl[term_flat<tb, int(P)>::lhs] * pr[term_flat<tb, int(P)>::rhs]),
      ...);
 #endif
 }
@@ -822,14 +847,17 @@ OTI_CONSTEXPR_FUNCTION Coeff inv_known_sum(otinum<M, N, Coeff> const& value,
                                            otinum<M, N, Coeff> const& out,
                                            std::index_sequence<Q...>) noexcept
 {
+    // Compile-time term constants, raw coefficient pointers (see otinum_mul_into).
     using tb = tables<M, N>;
     constexpr int begin = tb::product_offset[K];
+    Coeff const* pv = value.data().data();
+    Coeff const* po = out.data().data();
     Coeff acc = Coeff(0);
-    ((acc += (tb::product_terms_by_output[begin + Q].lhs == 0 &&
-              tb::product_terms_by_output[begin + Q].rhs == static_cast<int>(K))
+    ((acc += (term_by_output<tb, begin + int(Q)>::lhs == 0 &&
+              term_by_output<tb, begin + int(Q)>::rhs == static_cast<int>(K))
                  ? Coeff(0)
-                 : value[tb::product_terms_by_output[begin + Q].lhs] *
-                       out[tb::product_terms_by_output[begin + Q].rhs]),
+                 : pv[term_by_output<tb, begin + int(Q)>::lhs] *
+                       po[term_by_output<tb, begin + int(Q)>::rhs]),
      ...);
     return acc;
 }
@@ -941,7 +969,16 @@ OTI_FUNCTION otinum<M, N, Coeff> operator/(otinum<M, N, Coeff> const& lhs,
 {
     OTI_PROFILE_COUNT(div);
     OTI_PROFILE_COUNT(div_oti);
+#if OTI_DETAIL_LIBRARY_ALGORITHMS
+    // Solve rhs * q = lhs in one pass (detail/table_algorithms.hpp): about the
+    // cost of one product instead of inv() plus a product, and the real part is
+    // exactly lhs.real() / rhs.real(), bit-identical to the double quotient.
+    return detail::table_divide(lhs, rhs);
+#else
+    // Reference algorithm (benchmark-only: the naive and lookup paths, or
+    // OTI_BENCHMARK_REFERENCE_ALGORITHMS): inverse, then a product.
     return lhs * inv(rhs);
+#endif
 }
 
 template <int M, int N, class Coeff, class Scalar, scalar_enable_t<Coeff, Scalar> = 0>

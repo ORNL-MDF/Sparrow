@@ -35,6 +35,16 @@ foreach(path 0 1 2)
         add_executable(${target} bench_arithmetic.cpp)
         target_link_libraries(${target} PRIVATE otinum_headers)
         target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-        target_compile_definitions(${target} PRIVATE OTI_BENCHMARK_ARITHMETIC_PATH=${path})
+        # All three paths use the reference algorithms, so they differ only in
+        # the table path; bench_arithmetic_library (below) is the default library.
+        target_compile_definitions(${target} PRIVATE OTI_BENCHMARK_ARITHMETIC_PATH=${path}
+            OTI_BENCHMARK_REFERENCE_ALGORITHMS=1)
     endif()
 endforeach()
+# The default library (unrolled, one-pass division, recurrences): against
+# bench_arithmetic_unrolled it isolates the division and function algorithms.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench_arithmetic.cpp)
+    add_executable(bench_arithmetic_library bench_arithmetic.cpp)
+    target_link_libraries(bench_arithmetic_library PRIVATE otinum_headers)
+    target_include_directories(bench_arithmetic_library PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endif()

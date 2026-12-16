@@ -110,9 +110,11 @@ Norms And Remainders
 --------------------
 
 ``hypot`` supports two or three OTI arguments and mixed two-argument
-OTI/scalar calls. It is evaluated as ``sqrt(x*x + y*y [+ z*z])``. This preserves
-derivatives but, unlike a carefully scaled scalar ``std::hypot`` implementation,
-can overflow for extreme input magnitudes.
+OTI/scalar calls. Its real coefficient is the scalar ``std::hypot`` of the real
+coefficients, and its derivatives come from ``r E(r) = x E(x) + y E(y)
+[+ z E(z)]``, which never squares a real coefficient, so extreme input
+magnitudes work as they do in ``std::hypot``. At the origin the derivatives are
+``nan``.
 
 ``fmod`` and ``remainder`` freeze their integer quotient from the operands'
 real coefficients, then evaluate ``x - n*y``. Between quotient jumps this gives
