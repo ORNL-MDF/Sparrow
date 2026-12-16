@@ -8,7 +8,7 @@ a real, end-to-end solve.
 
 | benchmark | optimization isolated | regime | variants | metric |
 |---|---|---|---|---|
-| `bench_arithmetic` | product table + compile-time unrolling | compute-bound, register-resident | `naive` / `lookup` / `unrolled` | `ns_per_op` |
+| `bench_arithmetic` | product table + compile-time unrolling; division and function algorithms | compute-bound, register-resident | `naive` / `lookup` / `unrolled`; `reference` / `library` | `ns_per_op` |
 | `bench_alignment_source_update_gather` | conditional coefficient alignment | the FE kernels of an explicit PDE step: source/load eval, operator apply (stencil gather), nodal update, mass solve | `natural` / `aligned` | `ns_per_node` |
 | `bench_layout` | array-of-structs vs coefficient-major (`soa_span`) | memory-bound **stream + gather** | `aos` / `soa` | `useful_gbps` |
 | `bench_fused` | fused `axpy` / `fma_into` vs operator chains | compute-bound | `chain` / `fused` | `ns_per_op` |
@@ -31,14 +31,21 @@ The benchmarks need Kokkos. Configure the library with
 `-DOTI_ENABLE_KOKKOS=ON -DOTI_BUILD_BENCHMARKS=ON`; for GPU numbers use a
 CUDA Kokkos build (`nvcc_wrapper` as the compiler, g++ 11+ as its host
 compiler — see the "Kokkos GPU" tutorial in `docs/`). The arithmetic path is a
-compile-time switch over the whole `otinum`, so it builds as three binaries
-(`bench_arithmetic_{naive,lookup,unrolled}`); the others are single binaries.
+compile-time switch over the whole `otinum`, so it builds as one binary per path
+(`bench_arithmetic_{naive,lookup,unrolled}`). These three divide as
+`a * inv(b)` and compose functions as Taylor polynomials, so they differ only in
+the table path. `bench_arithmetic_library` is the library as it ships (unrolled,
+one-pass division, function recurrences). The alignment benchmark builds as two
+binaries, and the others are single binaries.
 
 ## Running
 
 `run_benchmarks.py` builds (with `--build`) and runs every benchmark, runs the
-three arithmetic paths and the two source/update/gather alignment binaries, and
-writes one CSV per benchmark plus `metadata.json` (GPU, driver, git revision):
+four arithmetic binaries and the two source/update/gather alignment binaries, and
+writes one CSV per benchmark plus `metadata.json` (GPU, driver, git revision).
+Arithmetic gets two CSVs: `bench_arithmetic.csv` holds the three paths, and
+`bench_arithmetic_algorithms.csv` holds the `unrolled` rows, relabeled
+`reference`, next to `library`:
 
 ```sh
 python3 benchmarks/run_benchmarks.py --build --build-dir build-cuda \
@@ -78,8 +85,11 @@ python3 benchmarks/plot_benchmark.py benchmarks/results
 
 ## Reading them together
 
-- **arithmetic** — the unrolled fold's win grows steeply with coefficient count
-  (`naive` is `O(ncoeffs^2)` per multiply); `lookup` sits in between.
+- **arithmetic** — the unrolled fold's win over `naive` grows steeply with
+  coefficient count (`naive` is `O(ncoeffs^2)` per multiply). `lookup` matches
+  `unrolled` at small shapes, where the compiler unrolls the table loop itself,
+  and falls far behind at larger ones. `library` against `reference` then shows
+  what one-pass division and the function recurrences add.
 - **alignment** — `bench_alignment_source_update_gather` runs the real FE
   kernels of an explicit PDE step (source/load eval, operator apply via stencil
   gather, nodal update, and the OTI mass solve) at a representative DOF count
