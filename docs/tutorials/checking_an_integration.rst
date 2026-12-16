@@ -129,7 +129,10 @@ difference the OTI first derivatives the same way; differencing the values
 twice loses more accuracy. A case with a known answer (a linear problem, or an
 analytic solution) works too, and :doc:`basic_usage` shows that pattern. One
 or two parameter points are usually enough: lost derivatives show up as large
-errors, not in the last digits.
+errors, not in the last digits. Choose generic values, not zero or other
+special points, where a lost term can vanish by coincidence: the derivative of
+``cos`` is ``-sin(0) = 0`` at zero, so losing it there goes unnoticed at first
+order.
 
 Example
 -------
