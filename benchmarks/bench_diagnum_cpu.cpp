@@ -1,4 +1,4 @@
-// EXPERIMENTAL: CPU comparison of oti::diagnum against its two alternatives.
+// CPU comparison of oti::diagnum against its two alternatives.
 //
 // For one shape <M, N> (compile with -DBENCH_M=.. -DBENCH_N=..), each kernel is
 // timed three ways, all producing the pure derivatives of M directions to order N:

@@ -1,6 +1,6 @@
 #pragma once
 
-// EXPERIMENTAL: table-driven algorithms shared by every OTI-like type whose
+// Table-driven algorithms shared by every OTI-like type whose
 // table_type exposes the by-output product structure:
 //
 //   ncoeffs, nproducts                          sizes

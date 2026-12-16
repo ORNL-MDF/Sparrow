@@ -1,6 +1,6 @@
 #pragma once
 
-// EXPERIMENTAL: diagonal OTI numbers.
+// Diagonal OTI numbers.
 //
 // oti::diagnum<M, N, Coeff> keeps the real part plus the *pure* Taylor terms
 // eps_i^k (k = 1..N) of M directions, and drops every mixed term eps_i*eps_j.
@@ -26,8 +26,7 @@
 // binomial(2M+N, N) for the full otinum<M, N> (2.9x fewer at <6,2>, 21x fewer at
 // <6,4>). Stored coefficients: 1 + M*N versus binomial(M+N, N).
 //
-// This header is outside the otinum.hpp umbrella while the type is
-// experimental. See docs/plans/diagonal_oti.md.
+// This header is outside the otinum.hpp umbrella: include it explicitly.
 
 #include "otinum/detail/table_algorithms.hpp"
 #include "otinum/taylor.hpp"
