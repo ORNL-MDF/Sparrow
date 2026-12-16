@@ -28,7 +28,7 @@ void expect_near(double actual, double expected, double tolerance = tol)
 template <class T>
 void run_device_math_checks(char const* label)
 {
-    constexpr int nchecks = 9;
+    constexpr int nchecks = 10;
 
     Kokkos::View<double**> device_values(label, nchecks, T::ncoeffs);
 
@@ -39,6 +39,11 @@ void run_device_math_checks(char const* label)
             T x = T::variable(0, 1.5);
             T y = T::variable(T::nvars > 1 ? 1 : 0, 0.25);
             T z = x + 0.5 * y;
+            oti::detail::array<typename T::coeff_type, T::nvars> direction{};
+            for (int k = 0; k < T::nvars; ++k) {
+                direction[k] = static_cast<typename T::coeff_type>(0.5 + k);
+            }
+            T s = T::seed(0.75, direction);
 
             T checks[nchecks] = {
                 x + y,
@@ -50,6 +55,7 @@ void run_device_math_checks(char const* label)
                 oti::sin(z) * oti::sin(z) + oti::cos(z) * oti::cos(z),
                 oti::trunc_mul(x, y, 1),
                 oti::gem(x, y, T(3.0)),
+                s * x,
             };
 
             for (int row = 0; row < nchecks; ++row) {
@@ -65,6 +71,11 @@ void run_device_math_checks(char const* label)
     T x = T::variable(0, 1.5);
     T y = T::variable(T::nvars > 1 ? 1 : 0, 0.25);
     T z = x + 0.5 * y;
+    oti::detail::array<typename T::coeff_type, T::nvars> direction{};
+    for (int k = 0; k < T::nvars; ++k) {
+        direction[k] = static_cast<typename T::coeff_type>(0.5 + k);
+    }
+    T s = T::seed(0.75, direction);
     std::array<T, nchecks> expected = {
         x + y,
         x * y,
@@ -75,6 +86,7 @@ void run_device_math_checks(char const* label)
         oti::sin(z) * oti::sin(z) + oti::cos(z) * oti::cos(z),
         oti::trunc_mul(x, y, 1),
         oti::gem(x, y, T(3.0)),
+        s * x,
     };
 
     for (int row = 0; row < nchecks; ++row) {
