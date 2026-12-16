@@ -84,12 +84,6 @@ struct func {
     char const* name;
 };
 
-// exp2 and log2 exist for otinum only (interop.hpp).
-bool otinum_only(fn f)
-{
-    return f == fn::exp2 || f == fn::log2;
-}
-
 // Every elementary function follows one rule at a non-finite input (decided
 // 2026-12-01): the scalar value with NaN derivatives. The one exception is
 // pow(x, 0), the constant 1.
@@ -136,12 +130,8 @@ T apply(func const& f, T const& x)
     case fn::erf: return oti::erf(x);
     case fn::erfc: return oti::erfc(x);
     case fn::log10: return oti::log10(x);
-    case fn::exp2:
-    case fn::log2:
-        if constexpr (is_otinum<T>::value) {
-            return f.f == fn::exp2 ? oti::exp2(x) : oti::log2(x);
-        }
-        break;
+    case fn::exp2: return oti::exp2(x);
+    case fn::log2: return oti::log2(x);
     }
     return x;
 }
@@ -572,9 +562,6 @@ template <int M, int N>
 void closed_form_all_diag()
 {
     for (auto const& c : closed_cases) {
-        if (otinum_only(c.f.f)) {
-            continue;
-        }
         for (int j = 0; j < c.nu; ++j) {
             closed_form_diag<M, N>(c.f, c.u0[j]);
         }
@@ -714,19 +701,17 @@ void identities()
                        oti::log(ax) / std::log(10.0));
         check_identity(shape, "pow(x, y) = exp(y log x)", u0, oti::pow(ax, y),
                        oti::exp(y * oti::log(ax)));
-        if constexpr (is_otinum<T>::value) {
-            check_identity(shape, "exp2 = exp(x ln 2)", u0, oti::exp2(x),
-                           oti::exp(x * std::log(2.0)));
-            check_identity(shape, "log2 = log / ln 2", u0, oti::log2(ax),
-                           oti::log(ax) / std::log(2.0));
-            check_identity(shape, "hypot(x, y)", u0, oti::hypot(x, y), oti::sqrt(x * x + y * y));
-            check_identity(shape, "hypot(x, y, z)", u0, oti::hypot(x, y, ax),
-                           oti::sqrt(x * x + y * y + ax * ax));
-            check_identity(shape, "hypot(x, 0.6)", u0, oti::hypot(x, 0.6),
-                           oti::sqrt(x * x + 0.36));
-            check_identity(shape, "hypot(0.6, x)", u0, oti::hypot(0.6, x),
-                           oti::sqrt(x * x + 0.36));
-        }
+        check_identity(shape, "exp2 = exp(x ln 2)", u0, oti::exp2(x),
+                       oti::exp(x * std::log(2.0)));
+        check_identity(shape, "log2 = log / ln 2", u0, oti::log2(ax),
+                       oti::log(ax) / std::log(2.0));
+        check_identity(shape, "hypot(x, y)", u0, oti::hypot(x, y), oti::sqrt(x * x + y * y));
+        check_identity(shape, "hypot(x, y, z)", u0, oti::hypot(x, y, ax),
+                       oti::sqrt(x * x + y * y + ax * ax));
+        check_identity(shape, "hypot(x, 0.6)", u0, oti::hypot(x, 0.6),
+                       oti::sqrt(x * x + 0.36));
+        check_identity(shape, "hypot(0.6, x)", u0, oti::hypot(0.6, x),
+                       oti::sqrt(x * x + 0.36));
     }
 }
 
@@ -780,9 +765,6 @@ void edge_rules()
     };
     unsigned state = 37u;
     for (auto const& e : singular) {
-        if (otinum_only(e.f.f) && !is_otinum<T>::value) {
-            continue;
-        }
         T const y = apply(e.f, random_input<T>(e.u0, state));
         bool ok = same_bits(y[0], scalar(e.f, e.u0));
         for (int i = 1; i < T::ncoeffs; ++i) {
@@ -794,9 +776,6 @@ void edge_rules()
         }
     }
     for (auto const& e : vanishing) {
-        if (otinum_only(e.f.f) && !is_otinum<T>::value) {
-            continue;
-        }
         T const y = apply(e.f, random_input<T>(e.u0, state));
         bool ok = same_bits(y[0], scalar(e.f, e.u0));
         for (int i = 1; i < T::ncoeffs; ++i) {
@@ -808,32 +787,30 @@ void edge_rules()
         }
     }
     // expm1, log1p and atan2 (no fn entry) at non-finite inputs.
-    if constexpr (is_otinum<T>::value) {
-        struct one {
-            char const* what;
-            T y;
-            double value;
-        };
-        T const xinf = random_input<T>(inf, state);
-        T const xminf = random_input<T>(-inf, state);
-        T const x1 = random_input<T>(1.0, state);
-        one const cases[] = {
-            {"expm1(-inf)", oti::expm1(xminf), std::expm1(-inf)},
-            {"log1p(inf)", oti::log1p(xinf), std::log1p(inf)},
-            {"atan2(1, inf)", oti::atan2(x1, xinf), std::atan2(1.0, inf)},
-            {"atan2(inf, 1)", oti::atan2(xinf, x1), std::atan2(inf, 1.0)},
-            {"atan2(1, -inf scalar)", oti::atan2(x1, -inf), std::atan2(1.0, -inf)},
-            {"atan2(inf scalar, 1)", oti::atan2(inf, x1), std::atan2(inf, 1.0)},
-        };
-        for (auto const& c : cases) {
-            bool ok = same_bits(c.y[0], c.value);
-            for (int i = 1; i < T::ncoeffs; ++i) {
-                ok = ok && std::isnan(c.y[i]);
-            }
-            if (!ok) {
-                std::fprintf(stderr, "FAIL non-finite %s %s\n", shape, c.what);
-                ++failures;
-            }
+    struct one {
+        char const* what;
+        T y;
+        double value;
+    };
+    T const xinf = random_input<T>(inf, state);
+    T const xminf = random_input<T>(-inf, state);
+    T const x1 = random_input<T>(1.0, state);
+    one const cases[] = {
+        {"expm1(-inf)", oti::expm1(xminf), std::expm1(-inf)},
+        {"log1p(inf)", oti::log1p(xinf), std::log1p(inf)},
+        {"atan2(1, inf)", oti::atan2(x1, xinf), std::atan2(1.0, inf)},
+        {"atan2(inf, 1)", oti::atan2(xinf, x1), std::atan2(inf, 1.0)},
+        {"atan2(1, -inf scalar)", oti::atan2(x1, -inf), std::atan2(1.0, -inf)},
+        {"atan2(inf scalar, 1)", oti::atan2(inf, x1), std::atan2(inf, 1.0)},
+    };
+    for (auto const& c : cases) {
+        bool ok = same_bits(c.y[0], c.value);
+        for (int i = 1; i < T::ncoeffs; ++i) {
+            ok = ok && std::isnan(c.y[i]);
+        }
+        if (!ok) {
+            std::fprintf(stderr, "FAIL non-finite %s %s\n", shape, c.what);
+            ++failures;
         }
     }
     // Between exp's overflow (709.78) and sinh's (710.48), sinh and cosh are
@@ -947,9 +924,6 @@ void exact_results()
     // A constant has exactly zero derivatives, through every function.
     for (double u0 : {1.3, -0.7, 0.4}) {
         for (auto const& f : all) {
-            if (otinum_only(f.f) && !is_otinum<T>::value) {
-                continue;
-            }
             T const y = apply(f, T(u0));
             if (!std::isfinite(y[0])) {
                 continue; // off the domain (log(-0.7)): the singular contract, checked in part 2
@@ -1028,18 +1002,16 @@ void exact_results()
         double const ey = 120.0 * (std::pow(10.0, mag(gen) / 3.0) / 10.0 - 0.5);
         T const ty = random_input<T>(ey, state);
         mismatches += !same_bits(oti::pow(xp, ty).real(), std::pow(pos, ey));
-        if constexpr (is_otinum<T>::value) {
-            mismatches += !same_bits(oti::exp2(xa).real(), std::exp2(any));
-            mismatches += !same_bits(oti::log2(xp).real(), std::log2(pos));
-            mismatches += !same_bits(oti::hypot(xa, yb).real(), std::hypot(any, yb.real()));
-            // Extreme magnitudes, where squaring would overflow or underflow.
-            double const huge = any * 1e250;
-            double const tiny = any * 1e-250;
-            mismatches += !same_bits(oti::hypot(random_input<T>(huge, state), yb * 1e250).real(),
-                                     std::hypot(huge, yb.real() * 1e250));
-            mismatches += !same_bits(oti::hypot(random_input<T>(tiny, state), yb * 1e-250).real(),
-                                     std::hypot(tiny, yb.real() * 1e-250));
-        }
+        mismatches += !same_bits(oti::exp2(xa).real(), std::exp2(any));
+        mismatches += !same_bits(oti::log2(xp).real(), std::log2(pos));
+        mismatches += !same_bits(oti::hypot(xa, yb).real(), std::hypot(any, yb.real()));
+        // Extreme magnitudes, where squaring would overflow or underflow.
+        double const huge = any * 1e250;
+        double const tiny = any * 1e-250;
+        mismatches += !same_bits(oti::hypot(random_input<T>(huge, state), yb * 1e250).real(),
+                                 std::hypot(huge, yb.real() * 1e250));
+        mismatches += !same_bits(oti::hypot(random_input<T>(tiny, state), yb * 1e-250).real(),
+                                 std::hypot(tiny, yb.real() * 1e-250));
     }
     if (mismatches) {
         std::fprintf(stderr, "FAIL real parts %s: %d differ from the scalar computation\n", shape,
@@ -1155,9 +1127,6 @@ void real_part_bits_dense()
     std::mt19937_64 gen(2026);
     unsigned state = 41u;
     for (auto const& r : all) {
-        if (otinum_only(r.f.f) && !is_otinum<T>::value) {
-            continue;
-        }
         std::uniform_real_distribution<double> u(r.lo, r.hi);
         bool const sincos_pair = r.f.f == fn::sin || r.f.f == fn::cos;
         int mismatches = 0;

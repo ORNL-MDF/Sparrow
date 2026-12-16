@@ -146,12 +146,6 @@ int check(char const* shape)
     return bad;
 }
 
-template <class T>
-struct is_otinum : std::false_type {};
-
-template <int M, int N, class C>
-struct is_otinum<oti::otinum<M, N, C>> : std::true_type {};
-
 int cases = 0;
 
 template <class T>
@@ -165,13 +159,9 @@ int check_all(char const* shape)
               check<T, f_cosh>(shape) + check<T, f_tanh>(shape) + check<T, f_asin>(shape) +
               check<T, f_acos>(shape) + check<T, f_atanh>(shape) + check<T, f_asinh>(shape) +
               check<T, f_acosh>(shape) + check<T, f_erf>(shape) + check<T, f_erfc>(shape) +
-              check<T, f_log10>(shape) + check<T, f_pow_xy>(shape);
-    cases += 26 * 3;
-    if constexpr (is_otinum<T>::value) {
-        bad += check<T, f_exp2>(shape) + check<T, f_log2>(shape) + check<T, f_hypot>(shape) +
-               check<T, f_hypot3>(shape);
-        cases += 4 * 3;
-    }
+              check<T, f_log10>(shape) + check<T, f_pow_xy>(shape) + check<T, f_exp2>(shape) +
+              check<T, f_log2>(shape) + check<T, f_hypot>(shape) + check<T, f_hypot3>(shape);
+    cases += 30 * 3;
     return bad;
 }
 

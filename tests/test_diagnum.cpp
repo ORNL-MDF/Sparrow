@@ -1,4 +1,4 @@
-// Tests for the experimental diagonal OTI type oti::diagnum.
+// Tests for the diagonal OTI type oti::diagnum.
 //
 // The reference is the full otinum<M, N>: diagonal truncation is a ring
 // homomorphism, so for inputs whose mixed coefficients are zero, every
