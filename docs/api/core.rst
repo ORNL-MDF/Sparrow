@@ -36,6 +36,15 @@ Constants and zero values use ordinary construction:
    T zero;          // all coefficients are zero
    T constant(3.0); // real coefficient is 3.0, derivative coefficients are zero
 
+``T::seed(value, {c_0, ..., c_{M-1}})`` seeds an input along several
+directions at once: ``value`` becomes the real coefficient and ``c_k`` the
+first-order coefficient of direction ``k``. ``T::variable(k, value)`` is the
+special case of a unit vector.
+
+.. code-block:: cpp
+
+   T x = T::seed(1.5, {2.0, 1.0});   // 1.5, moving by 2 along direction 0 and by 1 along direction 1
+
 Arithmetic works with other OTI values and with arithmetic scalar values:
 
 .. code-block:: cpp

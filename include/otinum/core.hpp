@@ -174,6 +174,25 @@ public:
         return out;
     }
 
+    // Create value + sum_k components[k] * e_k: an input whose first-order
+    // coefficient along each of the M perturbation directions is given. A unit
+    // vector gives variable(k, value). Seeding every input of f with its
+    // components of M direction vectors makes the coefficients of the result
+    // the Taylor coefficients of f along and across those directions.
+    static OTI_CONSTEXPR_FUNCTION otinum seed(Coeff value,
+                                              detail::array<Coeff, M> const& components)
+    {
+        otinum out(value);
+        if constexpr (N > 0) {
+            for (int k = 0; k < M; ++k) {
+                alpha_type alpha{};
+                alpha[static_cast<std::size_t>(k)] = 1;
+                out[detail::rank<M, N>(alpha)] = components[static_cast<std::size_t>(k)];
+            }
+        }
+        return out;
+    }
+
     // Construct directly from the library's flat graded multi-index layout.
     // This is mainly for tests, serialization, and advanced callers that already
     // know the rank ordering used by detail::tables<M, N>.

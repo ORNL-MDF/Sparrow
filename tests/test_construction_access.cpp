@@ -1,3 +1,4 @@
+#include <cmath>
 #include <iostream>
 
 #include "test_utils.hpp"
@@ -90,6 +91,52 @@ int main()
     c.set_partial({0, 1}, 5.0);
     expect_near(c.real(), 2.0);
     expect_near(c.partial({0, 1}), 0.0);
+
+    // seed(value, components): the one-call form of a constant plus one
+    // set_coeff per direction.
+    T seeded = T::seed(1.5, {2.0, -1.0});
+    T by_hand(1.5);
+    by_hand.set_coeff({1, 0}, 2.0);
+    by_hand.set_coeff({0, 1}, -1.0);
+    for (int i = 0; i < T::ncoeffs; ++i) {
+        expect_near(seeded[i], by_hand[i]);
+    }
+
+    // A unit vector seeds a variable.
+    T unit = T::seed(1.5, {0.0, 1.0});
+    T second = T::variable(1, 1.5);
+    for (int i = 0; i < T::ncoeffs; ++i) {
+        expect_near(unit[i], second[i]);
+    }
+
+    // Two directions through one point: v = (2, -1) and w = (1, 1) at
+    // (1.5, 0.3), for f = sin(x y) + exp(x). The coefficients are the
+    // derivatives along v, along w, and across them.
+    {
+        double const x0 = 1.5, y0 = 0.3, vx = 2.0, vy = -1.0, wx = 1.0, wy = 1.0;
+        T xs = T::seed(x0, {vx, wx});
+        T ys = T::seed(y0, {vy, wy});
+        T f = oti::sin(xs * ys) + oti::exp(xs);
+
+        double const xy = x0 * y0;
+        double const fx = y0 * std::cos(xy) + std::exp(x0);
+        double const fy = x0 * std::cos(xy);
+        double const fxx = -y0 * y0 * std::sin(xy) + std::exp(x0);
+        double const fxy = std::cos(xy) - xy * std::sin(xy);
+        double const fyy = -x0 * x0 * std::sin(xy);
+        expect_near(f.partial({1, 0}), fx * vx + fy * vy);
+        expect_near(f.partial({0, 1}), fx * wx + fy * wy);
+        expect_near(f.partial({2, 0}), fxx * vx * vx + 2.0 * fxy * vx * vy + fyy * vy * vy);
+        expect_near(f.partial({0, 2}), fxx * wx * wx + 2.0 * fxy * wx * wy + fyy * wy * wy);
+        expect_near(f.partial({1, 1}), fxx * vx * wx + fxy * (vx * wy + vy * wx) + fyy * vy * wy);
+    }
+
+    // Order 0 stores only the value; float coefficients seed the same way.
+    ConstantOnly seeded_constant = ConstantOnly::seed(7.0, {1.0, 2.0});
+    expect_near(seeded_constant.real(), 7.0);
+    using Tf = oti::otinum<3, 1, float>;
+    Tf seeded_float = Tf::seed(0.5f, {1.0f, 2.0f, 3.0f});
+    expect_near(static_cast<double>(seeded_float.partial({0, 0, 1})), 3.0);
 
     std::cout << "construction and access tests passed\n";
 }
